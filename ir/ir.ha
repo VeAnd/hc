@@ -6,14 +6,39 @@ export type class = enum {
 	L, // 64 bitů
 };
 
-// Návrat z funkce, void znamená bez hodnoty.
-export type ret = struct {
-	value: (u64 | void),
+// Dočasná hodnota, v QBE "%t0".
+export type temp = struct {
+	id: uint,
 };
 
-// TODO: instrukce a další druhy skoků
+export type op = enum {
+	ADD,
+	SUB,
+	MUL,
+	DIV, // se znaménkem
+	REM,
+	UDIV, // bez znaménka
+	UREM,
+};
+
+// dest = left op right
+export type inst = struct {
+	dest: temp,
+	class: class,
+	op: op,
+	left: (u64 | temp),
+	right: (u64 | temp),
+};
+
+// Návrat z funkce, void znamená bez hodnoty.
+export type ret = struct {
+	value: (u64 | temp | void),
+};
+
+// TODO: další druhy skoků
 export type block = struct {
 	label: str,
+	insts: []inst,
 	jump: ret,
 };
 

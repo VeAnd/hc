@@ -3,10 +3,16 @@ use ast;
 use source;
 use typesys;
 
+export type binary = struct {
+	op: ast::binop,
+	left: *expr,
+	right: *expr,
+};
+
 export type expr = struct {
 	pos: source::pos,
 	result: *typesys::_type,
-	value: (u64 | void), // zatím jen konstanty
+	value: (u64 | void | binary),
 };
 
 export type func = struct {
@@ -62,24 +68,84 @@ fn check_expr(
 	if (typesys::dealias(expected).repr is typesys::invalid) {
 		return; // chyba už byla ohlášena
 	};
-	const value: (u64 | void) = match (e.repr) {
+	return match (e.repr) {
 	case let n: u64 =>
-		yield n;
+		yield check_constant(ctx, e.pos, n, expected)?;
 	case ast::void_literal =>
-		yield void;
+		yield check_constant(ctx, e.pos, void, expected)?;
 	case ast::name =>
-		report(ctx, e.pos, "v těle funkce zatím jen číslo nebo void")?;
-		return;
+		report(ctx, e.pos, "jméno v těle funkce zatím neumím")?;
+		yield void;
+	case let b: ast::binary =>
+		yield check_binary(ctx, e.pos, b, expected)?;
 	};
+};
+
+fn check_constant(
+	ctx: *context,
+	pos: source::pos,
+	value: (u64 | void),
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
 	if (!fits(value, expected)) {
-		report(ctx, e.pos, "hodnota neodpovídá typu")?;
+		report(ctx, pos, "hodnota neodpovídá typu")?;
 		return;
 	};
 	return alloc(expr {
-		pos = e.pos,
+		pos = pos,
 		result = expected,
 		value = value,
 	})?;
+};
+
+// Oba operandy i výsledek mají stejný celočíselný typ.
+fn check_binary(
+	ctx: *context,
+	pos: source::pos,
+	b: ast::binary,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	if (!is_integer(expected)) {
+		report(ctx, pos, "aritmetika vyžaduje celočíselný typ")?;
+		return;
+	};
+	const left = match (check_expr(ctx, b.left, expected)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	const right = match (check_expr(ctx, b.right, expected)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	// TODO: po zavedení eval/ hlídat i složené konstantní výrazy
+	if (b.op == ast::binop::DIV || b.op == ast::binop::MOD) {
+		match (right.value) {
+		case let n: u64 =>
+			if (n == 0) {
+				report(ctx, pos, "dělení nulou")?;
+				return;
+			};
+		case => void;
+		};
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		value = binary { op = b.op, left = left, right = right },
+	})?;
+};
+
+fn is_integer(t: *typesys::_type) bool = {
+	match (typesys::dealias(t).repr) {
+	case let b: ast::builtin =>
+		return b == ast::builtin::INT || b == ast::builtin::SIZE;
+	case => void;
+	};
+	return false;
 };
 
 // Lze konstantu použít tam, kde se čeká typ t?

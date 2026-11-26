@@ -278,9 +278,68 @@ fn named(id: ast::ident) (ast::builtin | ast::name) = {
 	return ast::name { ident = id };
 };
 
-// Zatím jen číslo, void nebo jméno.
+// Priority: "*", "/" a "%" vážou silněji než "+" a "-".
+// Všechny operátory jsou levě asociativní.
 fn expr(p: *parser) (ast::expr | lex::error | nomem) = {
+	let left = term(p)?;
+	for (true) {
+		const op = switch (p.tok.kind) {
+		case lex::kind::PLUS =>
+			yield ast::binop::ADD;
+		case lex::kind::MINUS =>
+			yield ast::binop::SUB;
+		case =>
+			break;
+		};
+		const pos = advance(p)?.pos;
+		const right = term(p)?;
+		left = combine(op, pos, left, right)?;
+	};
+	return left;
+};
+
+fn term(p: *parser) (ast::expr | lex::error | nomem) = {
+	let left = primary(p)?;
+	for (true) {
+		const op = switch (p.tok.kind) {
+		case lex::kind::STAR =>
+			yield ast::binop::MUL;
+		case lex::kind::SLASH =>
+			yield ast::binop::DIV;
+		case lex::kind::PERCENT =>
+			yield ast::binop::MOD;
+		case =>
+			break;
+		};
+		const pos = advance(p)?.pos;
+		const right = primary(p)?;
+		left = combine(op, pos, left, right)?;
+	};
+	return left;
+};
+
+fn combine(
+	op: ast::binop,
+	pos: source::pos,
+	left: ast::expr,
+	right: ast::expr,
+) (ast::expr | nomem) = {
+	const l = alloc(left)?;
+	const r = alloc(right)?;
+	return ast::expr {
+		pos = pos,
+		repr = ast::binary { op = op, left = l, right = r },
+	};
+};
+
+// Číslo, void, jméno nebo výraz v závorkách.
+fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
+	if (accept(p, lex::kind::LPAREN)?) {
+		const inner = expr(p)?;
+		want(p, lex::kind::RPAREN, "očekávána ')'")?;
+		return inner;
+	};
 	if (p.tok.kind == lex::kind::NUMBER) {
 		const value = match (strconv::stou64(p.tok.text)) {
 		case let n: u64 =>

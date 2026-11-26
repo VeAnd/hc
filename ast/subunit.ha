@@ -51,9 +51,23 @@ export type _type = struct {
 
 export type void_literal = void;
 
+export type binop = enum {
+	ADD,
+	SUB,
+	MUL,
+	DIV,
+	MOD,
+};
+
+export type binary = struct {
+	op: binop,
+	left: *expr,
+	right: *expr,
+};
+
 export type expr = struct {
-	pos: source::pos,
-	repr: (u64 | name | void_literal),
+	pos: source::pos, // u binární operace pozice operátoru
+	repr: (u64 | name | void_literal | binary),
 };
 
 export type decl_const = struct {

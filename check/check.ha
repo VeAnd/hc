@@ -183,6 +183,9 @@ fn walk_expr(ctx: *context, e: *ast::expr) (void | nomem) = {
 	case ast::void_literal => void;
 	case let n: ast::name =>
 		use_name(ctx, n.ident, e.pos, false, false)?;
+	case let b: ast::binary =>
+		walk_expr(ctx, b.left)?;
+		walk_expr(ctx, b.right)?;
 	};
 };
 

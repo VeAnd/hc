@@ -17,9 +17,13 @@ export type kind = enum {
 	EQUAL, // =
 	LBRACE, // {
 	LPAREN, // (
+	MINUS, // -
+	PERCENT, // %
+	PLUS, // +
 	RBRACE, // }
 	RPAREN, // )
 	SEMICOLON, // ;
+	SLASH, // /
 	STAR, // *
 	// ostatní
 	IDENT,

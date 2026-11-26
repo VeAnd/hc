@@ -70,6 +70,14 @@ export fn next(l: *lexer) (token | error) = {
 		yield kind::RBRACE;
 	case ';' =>
 		yield kind::SEMICOLON;
+	case '+' =>
+		yield kind::PLUS;
+	case '-' =>
+		yield kind::MINUS;
+	case '/' =>
+		yield kind::SLASH;
+	case '%' =>
+		yield kind::PERCENT;
 	case '*' =>
 		yield kind::STAR;
 	case =>
