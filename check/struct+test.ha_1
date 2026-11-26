@@ -1,0 +1,22 @@
+use parse;
+use strings;
+
+@test fn struct_layout() void = {
+	const src = "type s = struct { a: bool, b: *s, c: int };";
+	let p = parse::init(strings::toutf8(src), 0)!;
+	let subs = [parse::subunit(&p)!];
+	let ctx = context { ... };
+	unit(&ctx, subs[..])!;
+	assert(len(ctx.diags) == 0);
+	assert(ctx.objects[0].layout.bytes == 24);
+	assert(ctx.objects[0].layout.alignment == 8);
+};
+
+@test fn recursive_struct() void = {
+	const src = "type s = struct { x: s };";
+	let p = parse::init(strings::toutf8(src), 0)!;
+	let subs = [parse::subunit(&p)!];
+	let ctx = context { ... };
+	unit(&ctx, subs[..])!;
+	assert(len(ctx.diags) == 1);
+};

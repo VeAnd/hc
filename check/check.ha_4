@@ -1,0 +1,209 @@
+use ast;
+use source;
+use strings;
+use typesys;
+
+export type status = enum {
+	PENDING,
+	RESOLVING,
+	DONE,
+};
+
+export type object = struct {
+	name: str,
+	decl: *ast::decl,
+	sub: *ast::subunit, // kvůli importům: platí jen pro daný soubor
+	status: status,
+	_type: *typesys::_type, // u hodnot zatím neplatný typ
+};
+
+export type context = struct {
+	objects: []*object, // TODO: hash mapa
+	diags: []source::diag,
+	store: typesys::store,
+};
+
+// Zkontroluje jeden modul, tj. všechny jeho subunits dohromady.
+export fn unit(ctx: *context, subunits: []ast::subunit) (void | nomem) = {
+	// 1. průchod: zaregistrovat jména, nic nevyhodnocovat
+	for (let sub &.. subunits) {
+		collect(ctx, sub)?;
+	};
+	// 2. průchod: signatury, typy a konstanty podle závislostí
+	for (let obj .. ctx.objects) {
+		resolve(ctx, obj)?;
+	};
+	// 3. průchod (TODO): těla funkcí
+};
+
+fn collect(ctx: *context, sub: *ast::subunit) (void | nomem) = {
+	for (let d &.. sub.decls) {
+		const id = decl_ident(d);
+		const name = strings::join("::", id...)?;
+		match (lookup(ctx, name)) {
+		case null =>
+			// Alias vzniká hned, aby na něj šel udělat ukazatel
+			// dřív, než známe jeho obsah.
+			const t = if (d.decl is ast::decl_type)
+				typesys::new_alias(&ctx.store, name)?
+				else typesys::lookup_invalid(&ctx.store)?;
+			const obj = alloc(object {
+				name = name,
+				decl = d,
+				sub = sub,
+				status = status::PENDING,
+				_type = t,
+			})?;
+			append(ctx.objects, obj)?;
+		case *object =>
+			free(name);
+			report(ctx, d.pos, "redeklarace identifikátoru")?;
+		};
+	};
+};
+
+fn decl_ident(d: *ast::decl) ast::ident = {
+	return match (d.decl) {
+	case let c: ast::decl_const =>
+		yield c.ident;
+	case let g: ast::decl_global =>
+		yield g.ident;
+	case let t: ast::decl_type =>
+		yield t.ident;
+	case let f: ast::decl_func =>
+		yield f.ident;
+	};
+};
+
+fn lookup(ctx: *context, name: str) nullable *object = {
+	for (let obj .. ctx.objects) {
+		if (obj.name == name) {
+			return obj;
+		};
+	};
+	return null;
+};
+
+fn resolve(ctx: *context, obj: *object) (void | nomem) = {
+	switch (obj.status) {
+	case status::DONE =>
+		return;
+	case status::RESOLVING =>
+		return report(ctx, obj.decl.pos, "cyklická závislost");
+	case status::PENDING => void;
+	};
+	obj.status = status::RESOLVING;
+	defer obj.status = status::DONE;
+
+	match (obj.decl.decl) {
+	case let c: ast::decl_const =>
+		opt_type(ctx, c._type)?;
+		walk_expr(ctx, c.init)?;
+	case let g: ast::decl_global =>
+		opt_type(ctx, g._type)?;
+		match (g.init) {
+		case let e: *ast::expr =>
+			walk_expr(ctx, e)?;
+		case null => void;
+		};
+	case let t: ast::decl_type =>
+		const underlying = walk_type(ctx, t._type, false)?;
+		typesys::complete_alias(obj._type, underlying);
+	case ast::decl_func => void; // TODO: jen signatura, ne tělo
+	};
+};
+
+fn opt_type(ctx: *context, t: nullable *ast::_type) (void | nomem) = {
+	match (t) {
+	case let t: *ast::_type =>
+		walk_type(ctx, t, false)?;
+	case null => void;
+	};
+};
+
+// Přeloží typ ze syntaktického stromu na typ v type store.
+// indirect: jméno stojí přímo za ukazatelem, stačí tedy, že existuje
+fn walk_type(
+	ctx: *context,
+	t: *ast::_type,
+	indirect: bool,
+) (*typesys::_type | nomem) = {
+	return match (t.repr) {
+	case let b: ast::builtin =>
+		yield typesys::lookup_builtin(&ctx.store, b)?;
+	case let p: ast::pointer =>
+		const referent = walk_type(ctx, p.referent,
+			p.referent.repr is ast::name)?;
+		yield typesys::lookup_pointer(&ctx.store, referent)?;
+	case let n: ast::name =>
+		yield use_name(ctx, n.ident, t.pos, true, indirect)?;
+	case let st: ast::struct_type =>
+		yield walk_struct(ctx, st)?;
+	};
+};
+
+fn walk_struct(
+	ctx: *context,
+	st: ast::struct_type,
+) (*typesys::_type | nomem) = {
+	let fields: []typesys::field = [];
+	for (let i = 0z; i < len(st.fields); i += 1) {
+		const f = &st.fields[i];
+		for (let j = 0z; j < i; j += 1) {
+			if (st.fields[j].name == f.name) {
+				report(ctx, f.pos, "duplicitní jméno pole")?;
+			};
+		};
+		const member = walk_type(ctx, f._type, false)?;
+		append(fields, typesys::field {
+			name = f.name,
+			off = 0,
+			_type = member,
+		})?;
+	};
+	return typesys::lookup_struct(&ctx.store, fields);
+};
+
+fn walk_expr(ctx: *context, e: *ast::expr) (void | nomem) = {
+	match (e.repr) {
+	case u64 => void;
+	case let n: ast::name =>
+		use_name(ctx, n.ident, e.pos, false, false)?;
+	};
+};
+
+// TODO: nejdřív přeložit jméno přes importy daného subunitu.
+fn use_name(
+	ctx: *context,
+	id: ast::ident,
+	at: source::pos,
+	want_type: bool,
+	indirect: bool,
+) (*typesys::_type | nomem) = {
+	const name = strings::join("::", id...)?;
+	defer free(name);
+	match (lookup(ctx, name)) {
+	case let obj: *object =>
+		const is_type = obj.decl.decl is ast::decl_type;
+		if (is_type != want_type) {
+			const msg: str = if (want_type) "jméno neoznačuje typ"
+				else "jméno neoznačuje hodnotu";
+			report(ctx, at, msg)?;
+		} else if (indirect) {
+			return obj._type;
+		} else {
+			resolve(ctx, obj)?;
+			// při cyklu zůstane objekt ve stavu RESOLVING
+			if (obj.status == status::DONE) {
+				return obj._type;
+			};
+		};
+	case null =>
+		report(ctx, at, "neznámý identifikátor")?;
+	};
+	return typesys::lookup_invalid(&ctx.store);
+};
+
+fn report(ctx: *context, at: source::pos, msg: str) (void | nomem) = {
+	append(ctx.diags, source::diag { at = at, msg = msg })?;
+};

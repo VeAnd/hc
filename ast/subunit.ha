@@ -1,0 +1,94 @@
+use source;
+
+export type ident = []str;
+
+export type import_alias = str;
+export type import_members = []str;
+export type import_wildcard = void;
+
+export type import = struct {
+	pos: source::pos,
+	ident: ident,
+	bindings: (void | import_alias | import_members | import_wildcard),
+};
+
+// Minimální typy a výrazy; další varianty přidávejte postupně.
+export type builtin = enum {
+	BOOL,
+	INT,
+	SIZE,
+	STR,
+	VOID,
+};
+
+export type name = struct {
+	ident: ident,
+};
+
+export type pointer = struct {
+	referent: *_type,
+};
+
+export type field = struct {
+	pos: source::pos,
+	name: str,
+	_type: *_type,
+};
+
+export type struct_type = struct {
+	fields: []field,
+};
+
+// TODO: parametry
+export type func_type = struct {
+	result: *_type,
+};
+
+export type _type = struct {
+	pos: source::pos,
+	repr: (builtin | name | pointer | struct_type | func_type),
+};
+
+export type void_literal = void;
+
+export type expr = struct {
+	pos: source::pos,
+	repr: (u64 | name | void_literal),
+};
+
+export type decl_const = struct {
+	ident: ident,
+	_type: nullable *_type,
+	init: *expr,
+};
+
+export type decl_global = struct {
+	is_const: bool,
+	ident: ident,
+	_type: nullable *_type,
+	init: nullable *expr,
+};
+
+export type decl_type = struct {
+	ident: ident,
+	_type: *_type,
+};
+
+export type decl_func = struct {
+	ident: ident,
+	prototype: *_type, // repr je func_type
+	body: nullable *expr,
+};
+
+// "def a = 1, b = 2;" parser rozloží na dvě deklarace.
+export type decl = struct {
+	pos: source::pos,
+	exported: bool,
+	decl: (decl_const | decl_global | decl_type | decl_func),
+};
+
+// Jeden zdrojový soubor.
+export type subunit = struct {
+	imports: []import,
+	decls: []decl,
+};

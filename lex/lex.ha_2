@@ -1,0 +1,156 @@
+use ascii;
+use source;
+use strings;
+
+export type lexer = struct {
+	data: []u8,
+	off: size,
+	pos: source::pos, // pozice znaku na offsetu off; col se počítá v bajtech
+};
+
+export type error = !source::diag;
+
+// Lexer si data jen půjčuje, musí žít déle než jeho tokeny.
+export fn init(data: []u8, file: uint) lexer = {
+	return lexer {
+		data = data,
+		off = 0,
+		pos = source::pos { file = file, line = 1, col = 1 },
+	};
+};
+
+// Vrátí další token. Na konci vstupu vrací opakovaně EOF.
+export fn next(l: *lexer) (token | error) = {
+	skip(l);
+	const pos = l.pos;
+	const start = l.off;
+	if (l.off >= len(l.data)) {
+		return token { kind = kind::EOF, pos = pos, text = "" };
+	};
+
+	const r = advance(l);
+	if (ascii::isalpha(r) || r == '_') {
+		for (is_name(peek(l))) {
+			advance(l);
+		};
+		const word = text(l, start);
+		return token { kind = keyword(word), pos = pos, text = word };
+	};
+	if (ascii::isdigit(r)) {
+		for (ascii::isdigit(peek(l))) {
+			advance(l);
+		};
+		if (is_name(peek(l))) {
+			return source::diag {
+				at = pos,
+				msg = "neplatné číslo",
+			}: error;
+		};
+		return token {
+			kind = kind::NUMBER,
+			pos = pos,
+			text = text(l, start),
+		};
+	};
+
+	const k = switch (r) {
+	case ':' =>
+		yield colon(l);
+	case ',' =>
+		yield kind::COMMA;
+	case '=' =>
+		yield kind::EQUAL;
+	case '{' =>
+		yield kind::LBRACE;
+	case '}' =>
+		yield kind::RBRACE;
+	case ';' =>
+		yield kind::SEMICOLON;
+	case '*' =>
+		yield kind::STAR;
+	case =>
+		return source::diag { at = pos, msg = "neočekávaný znak" }: error;
+	};
+	return token { kind = k, pos = pos, text = text(l, start) };
+};
+
+// Aktuální znak, na konci vstupu '\0'.
+fn peek(l: *lexer) rune = {
+	if (l.off >= len(l.data)) {
+		return '\0';
+	};
+	return l.data[l.off]: u32: rune;
+};
+
+// Spotřebuje a vrátí aktuální znak. Nevolat na konci vstupu.
+fn advance(l: *lexer) rune = {
+	const r = peek(l);
+	l.off += 1;
+	if (r == '\n') {
+		l.pos.line += 1;
+		l.pos.col = 1;
+	} else {
+		l.pos.col += 1;
+	};
+	return r;
+};
+
+// Přeskočí bílé znaky a komentáře.
+fn skip(l: *lexer) void = {
+	for (l.off < len(l.data)) {
+		switch (peek(l)) {
+		case ' ', '\t', '\r', '\n' =>
+			advance(l);
+		case '/' =>
+			if (!at_comment(l)) {
+				return;
+			};
+			for (l.off < len(l.data) && peek(l) != '\n') {
+				advance(l);
+			};
+		case =>
+			return;
+		};
+	};
+};
+
+fn at_comment(l: *lexer) bool = {
+	return l.off + 1 < len(l.data)
+		&& l.data[l.off + 1]: u32: rune == '/';
+};
+
+fn colon(l: *lexer) kind = {
+	if (peek(l) != ':') {
+		return kind::COLON;
+	};
+	advance(l);
+	return kind::DOUBLE_COLON;
+};
+
+fn is_name(r: rune) bool = ascii::isalnum(r) || r == '_';
+
+fn text(l: *lexer, start: size) str =
+	strings::fromutf8_unsafe(l.data[start..l.off]);
+
+fn keyword(word: str) kind = {
+	return switch (word) {
+	case "const" =>
+		yield kind::CONST;
+	case "def" =>
+		yield kind::DEF;
+	case "export" =>
+		yield kind::EXPORT;
+	case "fn" =>
+		yield kind::FN;
+	case "let" =>
+		yield kind::LET;
+	case "struct" =>
+		yield kind::STRUCT;
+	case "type" =>
+		yield kind::TYPE;
+	case "use" =>
+		yield kind::USE;
+	case =>
+		yield kind::IDENT;
+	};
+};
