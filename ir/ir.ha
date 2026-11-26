@@ -22,13 +22,35 @@ export type op = enum {
 };
 
 // dest = left op right
-export type inst = struct {
+export type binary = struct {
 	dest: temp,
 	class: class,
 	op: op,
 	left: (u64 | temp),
 	right: (u64 | temp),
 };
+
+// Místo na zásobníku, dest dostane jeho adresu.
+// ("alloc", "size" a "align" jsou klíčová slova.)
+export type alloc_slot = struct {
+	dest: temp,
+	bytes: size,
+	alignment: size,
+};
+
+export type load = struct {
+	dest: temp,
+	class: class,
+	addr: temp,
+};
+
+export type store = struct {
+	class: class,
+	value: (u64 | temp),
+	addr: temp,
+};
+
+export type inst = (binary | alloc_slot | load | store);
 
 // Návrat z funkce, void znamená bez hodnoty.
 export type ret = struct {

@@ -22,6 +22,7 @@ export type context = struct {
 	diags: []source::diag,
 	store: typesys::store,
 	funcs: []func, // typovaný strom
+	scope: []*local, // viditelné lokální proměnné, vnitřní na konci
 };
 
 // Zkontroluje jeden modul, tj. všechny jeho subunits dohromady.
@@ -186,6 +187,8 @@ fn walk_expr(ctx: *context, e: *ast::expr) (void | nomem) = {
 	case let b: ast::binary =>
 		walk_expr(ctx, b.left)?;
 		walk_expr(ctx, b.right)?;
+	case =>
+		report(ctx, e.pos, "v inicializátoru to zatím neumím")?;
 	};
 };
 

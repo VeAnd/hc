@@ -13,7 +13,7 @@ use memio;
 };
 
 @test fn instruction() void = {
-	let insts = [ir::inst {
+	let insts: [_]ir::inst = [ir::binary {
 		dest = ir::temp { id = 0 },
 		class = ir::class::W,
 		op = ir::op::MUL,

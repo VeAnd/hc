@@ -38,12 +38,27 @@ fn emit_func(out: io::handle, f: *ir::func) (void | io::error) = {
 };
 
 fn emit_inst(out: io::handle, i: ir::inst) (void | io::error) = {
-	fmt::fprintf(out, "\t%t{} ={} {} ",
-		i.dest.id, letter(i.class), mnemonic(i.op))?;
-	emit_value(out, i.left)?;
-	fmt::fprint(out, ", ")?;
-	emit_value(out, i.right)?;
-	fmt::fprintln(out)?;
+	match (i) {
+	case let b: ir::binary =>
+		fmt::fprintf(out, "\t%t{} ={} {} ",
+			b.dest.id, letter(b.class), mnemonic(b.op))?;
+		emit_value(out, b.left)?;
+		fmt::fprint(out, ", ")?;
+		emit_value(out, b.right)?;
+		fmt::fprintln(out)?;
+	case let a: ir::alloc_slot =>
+		// QBE zná alloc4, alloc8 a alloc16
+		const alignment: uint = if (a.alignment > 4) 8 else 4;
+		fmt::fprintfln(out, "\t%t{} =l alloc{} {}",
+			a.dest.id, alignment, a.bytes)?;
+	case let l: ir::load =>
+		fmt::fprintfln(out, "\t%t{} ={} load{} %t{}",
+			l.dest.id, letter(l.class), letter(l.class), l.addr.id)?;
+	case let s: ir::store =>
+		fmt::fprintf(out, "\tstore{} ", letter(s.class))?;
+		emit_value(out, s.value)?;
+		fmt::fprintfln(out, ", %t{}", s.addr.id)?;
+	};
 };
 
 fn emit_value(out: io::handle, v: (u64 | ir::temp)) (void | io::error) = {

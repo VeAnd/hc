@@ -65,9 +65,32 @@ export type binary = struct {
 	right: *expr,
 };
 
+export type block = struct {
+	exprs: []*expr,
+};
+
+// "return" je klíčové slovo, proto "_expr".
+export type return_expr = struct {
+	value: nullable *expr,
+};
+
+// Lokální "let" nebo "const".
+export type binding = struct {
+	name: str,
+	is_const: bool,
+	_type: *_type, // TODO: odvození typu
+	init: *expr,
+};
+
+export type assign = struct {
+	target: *expr,
+	value: *expr,
+};
+
 export type expr = struct {
-	pos: source::pos, // u binární operace pozice operátoru
-	repr: (u64 | name | void_literal | binary),
+	pos: source::pos, // u operátoru jeho pozice
+	repr: (u64 | name | void_literal | binary | block | return_expr
+		| binding | assign),
 };
 
 export type decl_const = struct {

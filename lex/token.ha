@@ -7,6 +7,7 @@ export type kind = enum {
 	EXPORT,
 	FN,
 	LET,
+	RETURN,
 	STRUCT,
 	TYPE,
 	USE,

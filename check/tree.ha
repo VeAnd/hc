@@ -9,10 +9,41 @@ export type binary = struct {
 	right: *expr,
 };
 
+export type local = struct {
+	name: str,
+	_type: *typesys::_type,
+	is_const: bool,
+};
+
+export type block = struct {
+	exprs: []*expr,
+};
+
+export type return_expr = struct {
+	value: nullable *expr,
+};
+
+export type binding = struct {
+	target: *local,
+	init: *expr,
+};
+
+export type assign = struct {
+	target: *local,
+	value: *expr,
+};
+
+// Čtení lokální proměnné.
+export type access = struct {
+	target: *local,
+};
+
 export type expr = struct {
 	pos: source::pos,
 	result: *typesys::_type,
-	value: (u64 | void | binary),
+	terminates: bool, // řízení se za tento výraz nedostane
+	value: (u64 | void | binary | block | return_expr | binding | assign
+		| access),
 };
 
 export type func = struct {
@@ -44,7 +75,7 @@ fn check_func(
 	let body: nullable *expr = null;
 	match (f.body) {
 	case let e: *ast::expr =>
-		match (check_expr(ctx, e, result)?) {
+		match (check_body(ctx, e, result)?) {
 		case let checked: *expr =>
 			body = checked;
 		case void => void;
@@ -73,11 +104,13 @@ fn check_expr(
 		yield check_constant(ctx, e.pos, n, expected)?;
 	case ast::void_literal =>
 		yield check_constant(ctx, e.pos, void, expected)?;
-	case ast::name =>
-		report(ctx, e.pos, "jméno v těle funkce zatím neumím")?;
-		yield void;
+	case let n: ast::name =>
+		yield check_access(ctx, e.pos, n.ident, expected)?;
 	case let b: ast::binary =>
 		yield check_binary(ctx, e.pos, b, expected)?;
+	case =>
+		report(ctx, e.pos, "tento výraz jako hodnotu zatím neumím")?;
+		yield void;
 	};
 };
 
@@ -94,6 +127,7 @@ fn check_constant(
 	return alloc(expr {
 		pos = pos,
 		result = expected,
+		terminates = false,
 		value = value,
 	})?;
 };
@@ -135,6 +169,7 @@ fn check_binary(
 	return alloc(expr {
 		pos = pos,
 		result = expected,
+		terminates = false,
 		value = binary { op = b.op, left = left, right = right },
 	})?;
 };

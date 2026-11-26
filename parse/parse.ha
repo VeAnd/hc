@@ -332,9 +332,12 @@ fn combine(
 	};
 };
 
-// Číslo, void, jméno nebo výraz v závorkách.
+// Číslo, void, jméno, blok nebo výraz v závorkách.
 fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
+	if (p.tok.kind == lex::kind::LBRACE) {
+		return block(p);
+	};
 	if (accept(p, lex::kind::LPAREN)?) {
 		const inner = expr(p)?;
 		want(p, lex::kind::RPAREN, "očekávána ')'")?;
@@ -358,4 +361,74 @@ fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 		return ast::expr { pos = pos, repr = ast::void_literal };
 	};
 	return ast::expr { pos = pos, repr = ast::name { ident = id } };
+};
+
+// "{ příkaz; příkaz; }"
+fn block(p: *parser) (ast::expr | lex::error | nomem) = {
+	const pos = p.tok.pos;
+	want(p, lex::kind::LBRACE, "očekávána '{'")?;
+	let exprs: []*ast::expr = [];
+	for (true) {
+		const item = statement(p)?;
+		append(exprs, alloc(item)?)?;
+		want(p, lex::kind::SEMICOLON, "očekáván středník")?;
+		if (accept(p, lex::kind::RBRACE)?) {
+			break;
+		};
+	};
+	return ast::expr { pos = pos, repr = ast::block { exprs = exprs } };
+};
+
+fn statement(p: *parser) (ast::expr | lex::error | nomem) = {
+	switch (p.tok.kind) {
+	case lex::kind::LET, lex::kind::CONST =>
+		return local_binding(p);
+	case lex::kind::RETURN =>
+		return return_stmt(p);
+	case => void;
+	};
+	const left = expr(p)?;
+	if (p.tok.kind != lex::kind::EQUAL) {
+		return left;
+	};
+	const pos = advance(p)?.pos;
+	const right = expr(p)?;
+	const target = alloc(left)?;
+	const value = alloc(right)?;
+	return ast::expr {
+		pos = pos,
+		repr = ast::assign { target = target, value = value },
+	};
+};
+
+fn local_binding(p: *parser) (ast::expr | lex::error | nomem) = {
+	const pos = p.tok.pos;
+	const is_const = advance(p)?.kind == lex::kind::CONST;
+	const name = want(p, lex::kind::IDENT, "očekáváno jméno proměnné")?;
+	want(p, lex::kind::COLON, "typ proměnné je zatím povinný")?;
+	const t = type_ref(p)?;
+	want(p, lex::kind::EQUAL, "očekáváno '='")?;
+	const value = alloc(expr(p)?)?;
+	return ast::expr {
+		pos = pos,
+		repr = ast::binding {
+			name = name.text,
+			is_const = is_const,
+			_type = t,
+			init = value,
+		},
+	};
+};
+
+fn return_stmt(p: *parser) (ast::expr | lex::error | nomem) = {
+	const pos = p.tok.pos;
+	want(p, lex::kind::RETURN, "očekáváno 'return'")?;
+	let value: nullable *ast::expr = null;
+	if (p.tok.kind != lex::kind::SEMICOLON) {
+		value = alloc(expr(p)?)?;
+	};
+	return ast::expr {
+		pos = pos,
+		repr = ast::return_expr { value = value },
+	};
 };

@@ -156,6 +156,8 @@ fn keyword(word: str) kind = {
 		yield kind::FN;
 	case "let" =>
 		yield kind::LET;
+	case "return" =>
+		yield kind::RETURN;
 	case "struct" =>
 		yield kind::STRUCT;
 	case "type" =>

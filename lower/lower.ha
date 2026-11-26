@@ -6,10 +6,18 @@ use typesys;
 
 export type error = !str;
 
+// Kde na zásobníku leží lokální proměnná.
+type slot = struct {
+	target: *check::local,
+	addr: ir::temp,
+};
+
 // Stav při překladu jedné funkce.
 type builder = struct {
 	insts: []ir::inst,
 	temps: uint, // počet použitých dočasných hodnot
+	slots: []slot,
+	jump: ir::ret, // vyplní "return"
 };
 
 export fn program(funcs: []check::func) (ir::program | error | nomem) = {
@@ -24,13 +32,20 @@ export fn program(funcs: []check::func) (ir::program | error | nomem) = {
 		const signature = typesys::dealias(f._type).repr
 			as typesys::func_type;
 		const class = result_class(signature.result)?;
-		let bld = builder { insts = [], temps = 0 };
+		let bld = builder {
+			insts = [],
+			temps = 0,
+			slots = [],
+			jump = ir::ret { value = void },
+		};
 		const value = lower_expr(&bld, body)?;
+		const jump = if (body.terminates) bld.jump
+			else ir::ret { value = value };
 		let blocks: []ir::block = [];
 		append(blocks, ir::block {
 			label = "start",
 			insts = bld.insts,
-			jump = ir::ret { value = value },
+			jump = jump,
 		})?;
 		append(result.funcs, ir::func {
 			symbol = f.symbol, // TODO: mangling jmen s "::"
@@ -54,6 +69,22 @@ fn lower_expr(
 		yield void;
 	case let b: check::binary =>
 		yield lower_binary(bld, e.result, b)?;
+	case let a: check::access =>
+		yield lower_access(bld, a)?;
+	case let b: check::block =>
+		for (let item .. b.exprs) {
+			lower_expr(bld, item)?;
+		};
+		yield void;
+	case let b: check::binding =>
+		lower_binding(bld, b)?;
+		yield void;
+	case let a: check::assign =>
+		lower_store(bld, a.target, a.value)?;
+		yield void;
+	case let r: check::return_expr =>
+		lower_return(bld, r)?;
+		yield void;
 	};
 };
 
@@ -64,15 +95,9 @@ fn lower_binary(
 ) (ir::temp | error | nomem) = {
 	const left = operand(bld, b.left)?;
 	const right = operand(bld, b.right)?;
-	const class = match (result_class(t)?) {
-	case let c: ir::class =>
-		yield c;
-	case void =>
-		return "aritmetika bez hodnoty": error;
-	};
-	const dest = ir::temp { id = bld.temps };
-	bld.temps += 1;
-	append(bld.insts, ir::inst {
+	const class = class_of(t)?;
+	const dest = new_temp(bld);
+	append(bld.insts, ir::binary {
 		dest = dest,
 		class = class,
 		op = operation(b.op, is_unsigned(t)),
@@ -80,6 +105,91 @@ fn lower_binary(
 		right = right,
 	})?;
 	return dest;
+};
+
+fn lower_access(
+	bld: *builder,
+	a: check::access,
+) (ir::temp | error | nomem) = {
+	const addr = slot_of(bld, a.target)?;
+	const class = class_of(a.target._type)?;
+	const dest = new_temp(bld);
+	append(bld.insts, ir::load {
+		dest = dest,
+		class = class,
+		addr = addr,
+	})?;
+	return dest;
+};
+
+fn lower_binding(
+	bld: *builder,
+	b: check::binding,
+) (void | error | nomem) = {
+	const addr = new_temp(bld);
+	const shape = b.target._type.layout;
+	append(bld.insts, ir::alloc_slot {
+		dest = addr,
+		bytes = shape.bytes,
+		alignment = shape.alignment,
+	})?;
+	append(bld.slots, slot { target = b.target, addr = addr })?;
+	lower_store(bld, b.target, b.init)?;
+};
+
+fn lower_store(
+	bld: *builder,
+	target: *check::local,
+	e: *check::expr,
+) (void | error | nomem) = {
+	const value = operand(bld, e)?;
+	const addr = slot_of(bld, target)?;
+	const class = class_of(target._type)?;
+	append(bld.insts, ir::store {
+		class = class,
+		value = value,
+		addr = addr,
+	})?;
+};
+
+fn lower_return(
+	bld: *builder,
+	r: check::return_expr,
+) (void | error | nomem) = {
+	const value: (u64 | ir::temp | void) = match (r.value) {
+	case let e: *check::expr =>
+		yield lower_expr(bld, e)?;
+	case null =>
+		yield void;
+	};
+	bld.jump = ir::ret { value = value };
+};
+
+fn new_temp(bld: *builder) ir::temp = {
+	const t = ir::temp { id = bld.temps };
+	bld.temps += 1;
+	return t;
+};
+
+fn slot_of(
+	bld: *builder,
+	target: *check::local,
+) (ir::temp | error) = {
+	for (let s .. bld.slots) {
+		if (s.target == target) {
+			return s.addr;
+		};
+	};
+	return "proměnná nemá místo na zásobníku": error;
+};
+
+fn class_of(t: *typesys::_type) (ir::class | error) = {
+	return match (result_class(t)?) {
+	case let c: ir::class =>
+		yield c;
+	case void =>
+		yield "typ bez hodnoty": error;
+	};
 };
 
 fn operand(
