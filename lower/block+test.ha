@@ -17,9 +17,10 @@ use strings;
 	const body = out.funcs[0].blocks[0];
 	assert(len(body.insts) == 9);
 	assert(body.insts[0] is ir::alloc_slot);
-	assert(body.insts[1] is ir::store);
+	assert(body.insts[1] is ir::alloc_slot);
+	assert(body.insts[2] is ir::store);
 	assert(body.insts[6] is ir::binary);
-	const result = body.jump.value as ir::temp;
+	const result = (body.jump as ir::ret).value as ir::temp;
 	assert(result.id == 5);
 };
 
@@ -33,5 +34,6 @@ use strings;
 	assert(len(ctx.diags) == 0);
 
 	const out = program(ctx.funcs)!;
-	assert(out.funcs[0].blocks[0].jump.value as u64 == 42);
+	const jump = out.funcs[0].blocks[0].jump as ir::ret;
+	assert(jump.value as u64 == 42);
 };

@@ -43,3 +43,17 @@ use strings;
 	let b = init(strings::toutf8("12ab"), 0);
 	assert(next(&b) is error);
 };
+
+@test fn comparisons_and_conditions() void = {
+	let l = init(strings::toutf8("= == != < <= > >= if else true false"), 0);
+	const expected = [
+		kind::EQUAL, kind::EQUAL_EQUAL, kind::NOT_EQUAL, kind::LESS,
+		kind::LESS_EQUAL, kind::GREATER, kind::GREATER_EQUAL, kind::IF,
+		kind::ELSE, kind::TRUE, kind::FALSE, kind::EOF,
+	];
+	for (let want .. expected) {
+		assert(next(&l)!.kind == want);
+	};
+	let bad = init(strings::toutf8("!"), 0);
+	assert(next(&bad) is error);
+};

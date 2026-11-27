@@ -15,5 +15,6 @@ use strings;
 	const out = program(ctx.funcs)!;
 	assert(len(out.funcs) == 1);
 	assert(out.funcs[0].result as ir::class == ir::class::W);
-	assert(out.funcs[0].blocks[0].jump.value as u64 == 42);
+	const jump = out.funcs[0].blocks[0].jump as ir::ret;
+	assert(jump.value as u64 == 42);
 };

@@ -1,6 +1,7 @@
 // Typovaný strom → IL.
 use ast;
 use check;
+use fmt;
 use ir;
 use typesys;
 
@@ -14,10 +15,13 @@ type slot = struct {
 
 // Stav při překladu jedné funkce.
 type builder = struct {
-	insts: []ir::inst,
+	allocs: []ir::inst, // sloty, patří na začátek prvního bloku
+	blocks: []ir::block, // uzavřené bloky
+	label: str, // jméno rozpracovaného bloku
+	insts: []ir::inst, // jeho instrukce
+	labels: uint, // počet vytvořených jmen bloků
 	temps: uint, // počet použitých dočasných hodnot
 	slots: []slot,
-	jump: ir::ret, // vyplní "return"
 };
 
 export fn program(funcs: []check::func) (ir::program | error | nomem) = {
@@ -33,27 +37,26 @@ export fn program(funcs: []check::func) (ir::program | error | nomem) = {
 			as typesys::func_type;
 		const class = result_class(signature.result)?;
 		let bld = builder {
+			allocs = [],
+			blocks = [],
+			label = "start",
 			insts = [],
+			labels = 0,
 			temps = 0,
 			slots = [],
-			jump = ir::ret { value = void },
 		};
 		const params = lower_params(&bld, f.params)?;
 		const value = lower_expr(&bld, body)?;
-		const jump = if (body.terminates) bld.jump
-			else ir::ret { value = value };
-		let blocks: []ir::block = [];
-		append(blocks, ir::block {
-			label = "start",
-			insts = bld.insts,
-			jump = jump,
-		})?;
+		if (!body.terminates) {
+			close_block(&bld, ir::ret { value = value })?;
+		};
+		hoist_slots(&bld)?;
 		append(result.funcs, ir::func {
 			symbol = f.symbol, // TODO: mangling jmen s "::"
 			exported = f.exported,
 			params = params,
 			result = class,
-			blocks = blocks,
+			blocks = bld.blocks,
 		})?;
 	};
 	return result;
@@ -75,6 +78,7 @@ fn lower_params(
 		const addr = add_slot(bld, targets[i])?;
 		append(bld.insts, ir::store {
 			class = params[i].class,
+			is_byte = is_bool(targets[i]._type),
 			value = params[i].temp,
 			addr = addr,
 		})?;
@@ -90,10 +94,16 @@ fn lower_expr(
 	return match (e.value) {
 	case let n: u64 =>
 		yield n;
+	case let v: bool =>
+		yield if (v) 1u64 else 0u64;
 	case void =>
 		yield void;
 	case let b: check::binary =>
-		yield lower_binary(bld, e.result, b)?;
+		yield if (ast::is_comparison(b.op)) lower_compare(bld, b)?
+			else lower_binary(bld, e.result, b)?;
+	case let c: check::if_expr =>
+		lower_if(bld, c)?;
+		yield void;
 	case let a: check::access =>
 		yield lower_access(bld, a)?;
 	case let c: check::call =>
@@ -144,6 +154,7 @@ fn lower_access(
 	append(bld.insts, ir::load {
 		dest = dest,
 		class = class,
+		is_byte = is_bool(a.target._type),
 		addr = addr,
 	})?;
 	return dest;
@@ -164,7 +175,7 @@ fn add_slot(
 ) (ir::temp | nomem) = {
 	const addr = new_temp(bld);
 	const shape = target._type.layout;
-	append(bld.insts, ir::alloc_slot {
+	append(bld.allocs, ir::alloc_slot {
 		dest = addr,
 		bytes = shape.bytes,
 		alignment = shape.alignment,
@@ -213,6 +224,7 @@ fn lower_store(
 	const class = class_of(target._type)?;
 	append(bld.insts, ir::store {
 		class = class,
+		is_byte = is_bool(target._type),
 		value = value,
 		addr = addr,
 	})?;
@@ -228,7 +240,94 @@ fn lower_return(
 	case null =>
 		yield void;
 	};
-	bld.jump = ir::ret { value = value };
+	close_block(bld, ir::ret { value = value })?;
+};
+
+fn lower_compare(
+	bld: *builder,
+	b: check::binary,
+) (ir::temp | error | nomem) = {
+	const left = operand(bld, b.left)?;
+	const right = operand(bld, b.right)?;
+	const class = class_of(b.left.result)?;
+	const dest = new_temp(bld);
+	append(bld.insts, ir::compare {
+		dest = dest,
+		operands = class,
+		rel = relation(b.op, is_unsigned(b.left.result)),
+		left = left,
+		right = right,
+	})?;
+	return dest;
+};
+
+// Blok za podmínkou ("join") vznikne, i když do něj nic nevede. V tom
+// případě zůstane neuzavřený a do výsledku se nedostane.
+fn lower_if(
+	bld: *builder,
+	c: check::if_expr,
+) (void | error | nomem) = {
+	const cond = operand(bld, c.cond)?;
+	const then_label = new_label(bld)?;
+	const join_label = new_label(bld)?;
+	match (c.otherwise) {
+	case null =>
+		close_block(bld, ir::jnz {
+			cond = cond,
+			if_true = then_label,
+			if_false = join_label,
+		})?;
+		lower_branch(bld, then_label, c.then, join_label)?;
+	case let other: *check::expr =>
+		const else_label = new_label(bld)?;
+		close_block(bld, ir::jnz {
+			cond = cond,
+			if_true = then_label,
+			if_false = else_label,
+		})?;
+		lower_branch(bld, then_label, c.then, join_label)?;
+		lower_branch(bld, else_label, other, join_label)?;
+	};
+	bld.label = join_label;
+};
+
+fn lower_branch(
+	bld: *builder,
+	label: str,
+	body: *check::expr,
+	join_label: str,
+) (void | error | nomem) = {
+	bld.label = label;
+	lower_expr(bld, body)?;
+	if (!body.terminates) {
+		close_block(bld, ir::jmp { target = join_label })?;
+	};
+};
+
+// Ukončí rozpracovaný blok skokem.
+fn close_block(bld: *builder, jump: ir::jump) (void | nomem) = {
+	append(bld.blocks, ir::block {
+		label = bld.label,
+		insts = bld.insts,
+		jump = jump,
+	})?;
+	bld.insts = [];
+};
+
+// QBE považuje alokaci mimo první blok za dynamickou, ve smyčce by tak
+// zásobník rostl. Všechny sloty proto přesune na začátek funkce.
+fn hoist_slots(bld: *builder) (void | nomem) = {
+	let entry: []ir::inst = [];
+	append(entry, bld.allocs...)?;
+	append(entry, bld.blocks[0].insts...)?;
+	free(bld.blocks[0].insts);
+	free(bld.allocs);
+	bld.blocks[0].insts = entry;
+};
+
+fn new_label(bld: *builder) (str | nomem) = {
+	bld.labels += 1;
+	return fmt::asprintf("b{}", bld.labels);
 };
 
 fn new_temp(bld: *builder) ir::temp = {
@@ -284,7 +383,37 @@ fn operation(op: ast::binop, unsigned: bool) ir::op = {
 		yield if (unsigned) ir::op::UDIV else ir::op::DIV;
 	case ast::binop::MOD =>
 		yield if (unsigned) ir::op::UREM else ir::op::REM;
+	case =>
+		abort("porovnání není aritmetická operace");
 	};
+};
+
+fn relation(op: ast::binop, unsigned: bool) ir::relation = {
+	return switch (op) {
+	case ast::binop::EQ =>
+		yield ir::relation::EQ;
+	case ast::binop::NE =>
+		yield ir::relation::NE;
+	case ast::binop::LT =>
+		yield if (unsigned) ir::relation::ULT else ir::relation::SLT;
+	case ast::binop::LE =>
+		yield if (unsigned) ir::relation::ULE else ir::relation::SLE;
+	case ast::binop::GT =>
+		yield if (unsigned) ir::relation::UGT else ir::relation::SGT;
+	case ast::binop::GE =>
+		yield if (unsigned) ir::relation::UGE else ir::relation::SGE;
+	case =>
+		abort("očekáváno porovnání");
+	};
+};
+
+fn is_bool(t: *typesys::_type) bool = {
+	match (typesys::dealias(t).repr) {
+	case let b: ast::builtin =>
+		return b == ast::builtin::BOOL;
+	case => void;
+	};
+	return false;
 };
 
 fn is_unsigned(t: *typesys::_type) bool = {

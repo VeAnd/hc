@@ -298,9 +298,50 @@ fn named(id: ast::ident) (ast::builtin | ast::name) = {
 	return ast::name { ident = id };
 };
 
-// Priority: "*", "/" a "%" vážou silněji než "+" a "-".
+// Priority od nejslabší: "==" "!=", potom "<" "<=" ">" ">=",
+// potom "+" "-" a nakonec "*" "/" "%".
 // Všechny operátory jsou levě asociativní.
 fn expr(p: *parser) (ast::expr | lex::error | nomem) = {
+	let left = relation(p)?;
+	for (true) {
+		const op = switch (p.tok.kind) {
+		case lex::kind::EQUAL_EQUAL =>
+			yield ast::binop::EQ;
+		case lex::kind::NOT_EQUAL =>
+			yield ast::binop::NE;
+		case =>
+			break;
+		};
+		const pos = advance(p)?.pos;
+		const right = relation(p)?;
+		left = combine(op, pos, left, right)?;
+	};
+	return left;
+};
+
+fn relation(p: *parser) (ast::expr | lex::error | nomem) = {
+	let left = additive(p)?;
+	for (true) {
+		const op = switch (p.tok.kind) {
+		case lex::kind::LESS =>
+			yield ast::binop::LT;
+		case lex::kind::LESS_EQUAL =>
+			yield ast::binop::LE;
+		case lex::kind::GREATER =>
+			yield ast::binop::GT;
+		case lex::kind::GREATER_EQUAL =>
+			yield ast::binop::GE;
+		case =>
+			break;
+		};
+		const pos = advance(p)?.pos;
+		const right = additive(p)?;
+		left = combine(op, pos, left, right)?;
+	};
+	return left;
+};
+
+fn additive(p: *parser) (ast::expr | lex::error | nomem) = {
 	let left = term(p)?;
 	for (true) {
 		const op = switch (p.tok.kind) {
@@ -381,11 +422,19 @@ fn arguments(p: *parser) ([]*ast::expr | lex::error | nomem) = {
 	return args;
 };
 
-// Číslo, void, jméno, blok nebo výraz v závorkách.
+// Číslo, true, false, void, jméno, if, blok nebo výraz v závorkách.
 fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	if (p.tok.kind == lex::kind::LBRACE) {
 		return block(p);
+	};
+	if (p.tok.kind == lex::kind::IF) {
+		return conditional(p);
+	};
+	if (p.tok.kind == lex::kind::TRUE
+			|| p.tok.kind == lex::kind::FALSE) {
+		const value = advance(p)?.kind == lex::kind::TRUE;
+		return ast::expr { pos = pos, repr = value };
 	};
 	if (accept(p, lex::kind::LPAREN)?) {
 		const inner = expr(p)?;
@@ -426,6 +475,37 @@ fn block(p: *parser) (ast::expr | lex::error | nomem) = {
 		};
 	};
 	return ast::expr { pos = pos, repr = ast::block { exprs = exprs } };
+};
+
+// "if (podmínka) větev" s volitelným "else větev"
+fn conditional(p: *parser) (ast::expr | lex::error | nomem) = {
+	const pos = p.tok.pos;
+	want(p, lex::kind::IF, "očekáváno 'if'")?;
+	want(p, lex::kind::LPAREN, "očekávána '('")?;
+	const cond = alloc(expr(p)?)?;
+	want(p, lex::kind::RPAREN, "očekávána ')'")?;
+	const then = alloc(branch(p)?)?;
+	let otherwise: nullable *ast::expr = null;
+	// "else" patří k nejbližšímu "if"
+	if (accept(p, lex::kind::ELSE)?) {
+		otherwise = alloc(branch(p)?)?;
+	};
+	return ast::expr {
+		pos = pos,
+		repr = ast::if_expr {
+			cond = cond,
+			then = then,
+			otherwise = otherwise,
+		},
+	};
+};
+
+// Větev je příkaz, ale ne deklarace.
+fn branch(p: *parser) (ast::expr | lex::error | nomem) = {
+	if (p.tok.kind == lex::kind::LET || p.tok.kind == lex::kind::CONST) {
+		return fail(p, "deklarace musí být uvnitř bloku");
+	};
+	return statement(p);
 };
 
 fn statement(p: *parser) (ast::expr | lex::error | nomem) = {
@@ -473,7 +553,8 @@ fn return_stmt(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	want(p, lex::kind::RETURN, "očekáváno 'return'")?;
 	let value: nullable *ast::expr = null;
-	if (p.tok.kind != lex::kind::SEMICOLON) {
+	if (p.tok.kind != lex::kind::SEMICOLON
+			&& p.tok.kind != lex::kind::ELSE) {
 		value = alloc(expr(p)?)?;
 	};
 	return ast::expr {

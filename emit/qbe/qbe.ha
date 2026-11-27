@@ -31,7 +31,15 @@ fn emit_func(out: io::handle, f: *ir::func) (void | io::error) = {
 		for (let i .. b.insts) {
 			emit_inst(out, i)?;
 		};
-		match (b.jump.value) {
+		emit_jump(out, b.jump)?;
+	};
+	fmt::fprintln(out, "}")?;
+};
+
+fn emit_jump(out: io::handle, j: ir::jump) (void | io::error) = {
+	match (j) {
+	case let r: ir::ret =>
+		match (r.value) {
 		case void =>
 			fmt::fprintln(out, "\tret")?;
 		case let n: u64 =>
@@ -39,8 +47,13 @@ fn emit_func(out: io::handle, f: *ir::func) (void | io::error) = {
 		case let t: ir::temp =>
 			fmt::fprintfln(out, "\tret %t{}", t.id)?;
 		};
+	case let u: ir::jmp =>
+		fmt::fprintfln(out, "\tjmp @{}", u.target)?;
+	case let c: ir::jnz =>
+		fmt::fprint(out, "\tjnz ")?;
+		emit_value(out, c.cond)?;
+		fmt::fprintfln(out, ", @{}, @{}", c.if_true, c.if_false)?;
 	};
-	fmt::fprintln(out, "}")?;
 };
 
 fn emit_inst(out: io::handle, i: ir::inst) (void | io::error) = {
@@ -58,12 +71,22 @@ fn emit_inst(out: io::handle, i: ir::inst) (void | io::error) = {
 		fmt::fprintfln(out, "\t%t{} =l alloc{} {}",
 			a.dest.id, alignment, a.bytes)?;
 	case let l: ir::load =>
+		const width: str = if (l.is_byte) "ub" else letter(l.class);
 		fmt::fprintfln(out, "\t%t{} ={} load{} %t{}",
-			l.dest.id, letter(l.class), letter(l.class), l.addr.id)?;
+			l.dest.id, letter(l.class), width, l.addr.id)?;
 	case let s: ir::store =>
-		fmt::fprintf(out, "\tstore{} ", letter(s.class))?;
+		const width: str = if (s.is_byte) "b" else letter(s.class);
+		fmt::fprintf(out, "\tstore{} ", width)?;
 		emit_value(out, s.value)?;
 		fmt::fprintfln(out, ", %t{}", s.addr.id)?;
+	case let c: ir::compare =>
+		// např. "csltw": se znaménkem, menší, operandy třídy w
+		fmt::fprintf(out, "\t%t{} =w c{}{} ",
+			c.dest.id, condition(c.rel), letter(c.operands))?;
+		emit_value(out, c.left)?;
+		fmt::fprint(out, ", ")?;
+		emit_value(out, c.right)?;
+		fmt::fprintln(out)?;
 	case let c: ir::call =>
 		fmt::fprint(out, "\t")?;
 		match (c.result) {
@@ -88,6 +111,31 @@ fn emit_value(out: io::handle, v: (u64 | ir::temp)) (void | io::error) = {
 		fmt::fprintf(out, "{}", n)?;
 	case let t: ir::temp =>
 		fmt::fprintf(out, "%t{}", t.id)?;
+	};
+};
+
+fn condition(r: ir::relation) str = {
+	return switch (r) {
+	case ir::relation::EQ =>
+		yield "eq";
+	case ir::relation::NE =>
+		yield "ne";
+	case ir::relation::SLT =>
+		yield "slt";
+	case ir::relation::SLE =>
+		yield "sle";
+	case ir::relation::SGT =>
+		yield "sgt";
+	case ir::relation::SGE =>
+		yield "sge";
+	case ir::relation::ULT =>
+		yield "ult";
+	case ir::relation::ULE =>
+		yield "ule";
+	case ir::relation::UGT =>
+		yield "ugt";
+	case ir::relation::UGE =>
+		yield "uge";
 	};
 };
 

@@ -41,11 +41,13 @@ export type alloc_slot = struct {
 export type load = struct {
 	dest: temp,
 	class: class,
+	is_byte: bool, // čte jen jeden bajt (bool)
 	addr: temp,
 };
 
 export type store = struct {
 	class: class,
+	is_byte: bool, // zapíše jen jeden bajt (bool)
 	value: (u64 | temp),
 	addr: temp,
 };
@@ -67,18 +69,54 @@ export type call = struct {
 	result: (call_result | void),
 };
 
-export type inst = (binary | alloc_slot | load | store | call);
+// Podmínky podle QBE, "S" se znaménkem, "U" bez.
+export type relation = enum {
+	EQ,
+	NE,
+	SLT,
+	SLE,
+	SGT,
+	SGE,
+	ULT,
+	ULE,
+	UGT,
+	UGE,
+};
+
+// dest = left rel right, výsledek je vždy třídy W
+export type compare = struct {
+	dest: temp,
+	operands: class,
+	rel: relation,
+	left: (u64 | temp),
+	right: (u64 | temp),
+};
+
+export type inst = (binary | alloc_slot | load | store | call | compare);
 
 // Návrat z funkce, void znamená bez hodnoty.
 export type ret = struct {
 	value: (u64 | temp | void),
 };
 
-// TODO: další druhy skoků
+// Nepodmíněný skok.
+export type jmp = struct {
+	target: str,
+};
+
+// Skok na if_true, je-li cond nenulová, jinak na if_false.
+export type jnz = struct {
+	cond: (u64 | temp),
+	if_true: str,
+	if_false: str,
+};
+
+export type jump = (ret | jmp | jnz);
+
 export type block = struct {
 	label: str,
 	insts: []inst,
-	jump: ret,
+	jump: jump,
 };
 
 // Příchozí hodnota parametru.

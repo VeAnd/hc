@@ -83,6 +83,8 @@ fn check_stmt(
 		yield check_return(ctx, e.pos, r, result)?;
 	case let b: ast::block =>
 		yield check_block(ctx, e.pos, b, result)?;
+	case let c: ast::if_expr =>
+		yield check_if(ctx, e.pos, c, result)?;
 	case let c: ast::call =>
 		// výsledek volání se smí zahodit
 		yield check_call(ctx, e.pos, c)?;
@@ -135,8 +137,9 @@ fn check_initializer(
 	if (typesys::dealias(t).repr is typesys::invalid) {
 		return;
 	};
-	if (!is_integer(t)) {
-		report(ctx, pos, "zatím jen celočíselné proměnné")?;
+	if (!is_scalar(t)) {
+		report(ctx, pos,
+			"zatím jen proměnné typu int, size a bool")?;
 		return;
 	};
 	return check_expr(ctx, init, t);
@@ -206,6 +209,73 @@ fn check_return(
 		result = t,
 		terminates = true,
 		value = return_expr { value = value },
+	})?;
+};
+
+// "if" je zatím jen příkaz, hodnotu nevrací.
+fn check_if(
+	ctx: *context,
+	pos: source::pos,
+	c: ast::if_expr,
+	result: *typesys::_type,
+) (*expr | void | nomem) = {
+	// podmínka smí mít i alias typu bool
+	let cond_type = typesys::lookup_builtin(&ctx.store,
+		ast::builtin::BOOL)?;
+	match (infer(ctx, c.cond)?) {
+	case let t: *typesys::_type =>
+		if (is_bool(t)) {
+			cond_type = t;
+		};
+	case void => void;
+	};
+	// zkontrolovat všechny části, aby se ohlásily všechny chyby
+	const cond = check_expr(ctx, c.cond, cond_type)?;
+	const then = check_stmt(ctx, c.then, result)?;
+	let otherwise: nullable *expr = null;
+	let failed = false;
+	match (c.otherwise) {
+	case let e: *ast::expr =>
+		match (check_stmt(ctx, e, result)?) {
+		case let x: *expr =>
+			otherwise = x;
+		case void =>
+			failed = true;
+		};
+	case null => void;
+	};
+	const checked_cond = match (cond) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	const checked_then = match (then) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	if (failed) {
+		return;
+	};
+	// řízení končí, jen když končí obě větve
+	const terminates = match (otherwise) {
+	case let x: *expr =>
+		yield checked_then.terminates && x.terminates;
+	case null =>
+		yield false;
+	};
+	const t = void_type(ctx)?;
+	return alloc(expr {
+		pos = pos,
+		result = t,
+		terminates = terminates,
+		value = if_expr {
+			cond = checked_cond,
+			then = checked_then,
+			otherwise = otherwise,
+		},
 	})?;
 };
 

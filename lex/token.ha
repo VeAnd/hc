@@ -4,11 +4,15 @@ export type kind = enum {
 	// klíčová slova
 	CONST,
 	DEF,
+	ELSE,
 	EXPORT,
+	FALSE,
 	FN,
+	IF,
 	LET,
 	RETURN,
 	STRUCT,
+	TRUE,
 	TYPE,
 	USE,
 	// interpunkce
@@ -16,9 +20,15 @@ export type kind = enum {
 	COMMA, // ,
 	DOUBLE_COLON, // ::
 	EQUAL, // =
+	EQUAL_EQUAL, // ==
+	GREATER, // >
+	GREATER_EQUAL, // >=
 	LBRACE, // {
+	LESS, // <
+	LESS_EQUAL, // <=
 	LPAREN, // (
 	MINUS, // -
+	NOT_EQUAL, // !=
 	PERCENT, // %
 	PLUS, // +
 	RBRACE, // }

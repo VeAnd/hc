@@ -66,3 +66,36 @@ fn check_text(blocks: []ir::block, expected: str) void = {
 	emit(&out, &p)!;
 	assert(memio::string(&out)! == expected);
 };
+
+@test fn branches() void = {
+	let insts: [_]ir::inst = [ir::compare {
+		dest = ir::temp { id = 0 },
+		operands = ir::class::W,
+		rel = ir::relation::SLE,
+		left = 1u64,
+		right = 2u64,
+	}];
+	let blocks = [
+		ir::block {
+			label = "start",
+			insts = insts[..],
+			jump = ir::jnz {
+				cond = ir::temp { id = 0 },
+				if_true = "b1",
+				if_false = "b2",
+			},
+		},
+		ir::block {
+			label = "b1",
+			insts = [],
+			jump = ir::jmp { target = "b2" },
+		},
+		ir::block {
+			label = "b2",
+			insts = [],
+			jump = ir::ret { value = 1u64 },
+		},
+	];
+	check_text(blocks[..],
+		"export function w $answer() {\n@start\n\t%t0 =w cslew 1, 2\n\tjnz %t0, @b1, @b2\n@b1\n\tjmp @b2\n@b2\n\tret 1\n}\n");
+};

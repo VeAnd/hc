@@ -17,6 +17,6 @@ use strings;
 	assert(len(block.insts) == 2);
 	assert((block.insts[0] as ir::binary).op == ir::op::ADD);
 	assert((block.insts[1] as ir::binary).op == ir::op::MUL);
-	const result = block.jump.value as ir::temp;
+	const result = (block.jump as ir::ret).value as ir::temp;
 	assert(result.id == 1);
 };

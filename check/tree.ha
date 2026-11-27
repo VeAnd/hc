@@ -1,6 +1,7 @@
 // Typovaný strom: výstup sémantické analýzy a vstup pro lower/.
 use ast;
 use source;
+use strings;
 use typesys;
 
 export type binary = struct {
@@ -43,12 +44,18 @@ export type call = struct {
 	args: []*expr,
 };
 
+export type if_expr = struct {
+	cond: *expr,
+	then: *expr,
+	otherwise: nullable *expr,
+};
+
 export type expr = struct {
 	pos: source::pos,
 	result: *typesys::_type,
 	terminates: bool, // řízení se za tento výraz nedostane
-	value: (u64 | void | binary | block | return_expr | binding | assign
-		| access | call),
+	value: (u64 | bool | void | binary | block | return_expr | binding
+		| assign | access | call | if_expr),
 };
 
 export type func = struct {
@@ -89,9 +96,10 @@ fn check_func(
 	for (let i = 0z; i < len(prototype.params); i += 1) {
 		const p = &prototype.params[i];
 		const t = signature.params[i];
-		if (!is_integer(t) && !(typesys::dealias(t).repr
+		if (!is_scalar(t) && !(typesys::dealias(t).repr
 				is typesys::invalid)) {
-			report(ctx, p.pos, "zatím jen celočíselné parametry")?;
+			report(ctx, p.pos,
+				"zatím jen parametry typu int, size a bool")?;
 		};
 		const target = alloc(local {
 			name = p.name,
@@ -133,12 +141,16 @@ fn check_expr(
 	return match (e.repr) {
 	case let n: u64 =>
 		yield check_constant(ctx, e.pos, n, expected)?;
+	case let v: bool =>
+		yield check_constant(ctx, e.pos, v, expected)?;
 	case ast::void_literal =>
 		yield check_constant(ctx, e.pos, void, expected)?;
 	case let n: ast::name =>
 		yield check_access(ctx, e.pos, n.ident, expected)?;
 	case let b: ast::binary =>
-		yield check_binary(ctx, e.pos, b, expected)?;
+		yield if (ast::is_comparison(b.op))
+			check_comparison(ctx, e.pos, b, expected)?
+		else check_binary(ctx, e.pos, b, expected)?;
 	case let c: ast::call =>
 		yield check_call_value(ctx, e.pos, c, expected)?;
 	case =>
@@ -150,7 +162,7 @@ fn check_expr(
 fn check_constant(
 	ctx: *context,
 	pos: source::pos,
-	value: (u64 | void),
+	value: (u64 | bool | void),
 	expected: *typesys::_type,
 ) (*expr | void | nomem) = {
 	if (!fits(value, expected)) {
@@ -165,7 +177,7 @@ fn check_constant(
 	})?;
 };
 
-// Oba operandy i výsledek mají stejný celočíselný typ.
+// Aritmetika: oba operandy i výsledek mají stejný celočíselný typ.
 fn check_binary(
 	ctx: *context,
 	pos: source::pos,
@@ -207,6 +219,130 @@ fn check_binary(
 	})?;
 };
 
+// Porovnání: operandy mají stejný typ, výsledek je bool.
+fn check_comparison(
+	ctx: *context,
+	pos: source::pos,
+	b: ast::binary,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	if (!is_bool(expected)) {
+		report(ctx, pos, "výsledkem porovnání je bool")?;
+		return;
+	};
+	// typ operandů určí ten z nich, který ho má; jinak int
+	let hint = infer(ctx, b.left)?;
+	if (hint is void) {
+		hint = infer(ctx, b.right)?;
+	};
+	const t = match (hint) {
+	case let t: *typesys::_type =>
+		yield t;
+	case void =>
+		yield typesys::lookup_builtin(&ctx.store, ast::builtin::INT)?;
+	};
+	if (typesys::dealias(t).repr is typesys::invalid) {
+		return;
+	};
+	const equality = b.op == ast::binop::EQ || b.op == ast::binop::NE;
+	if (!is_integer(t) && !(equality && is_bool(t))) {
+		report(ctx, pos, "tyto hodnoty nelze porovnat")?;
+		return;
+	};
+	const left = match (check_expr(ctx, b.left, t)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	const right = match (check_expr(ctx, b.right, t)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		terminates = false,
+		value = binary { op = b.op, left = left, right = right },
+	})?;
+};
+
+// Typ výrazu, pokud ho lze poznat bez očekávaného typu. Nic nehlásí.
+// Číselná konstanta vlastní typ nemá.
+fn infer(
+	ctx: *context,
+	e: *ast::expr,
+) (*typesys::_type | void | nomem) = {
+	match (e.repr) {
+	case bool =>
+		return typesys::lookup_builtin(&ctx.store, ast::builtin::BOOL)?;
+	case let n: ast::name =>
+		match (find_local(ctx, n.ident)) {
+		case let l: *local =>
+			return l._type;
+		case null =>
+			return;
+		};
+	case let c: ast::call =>
+		return infer_call(ctx, c);
+	case let b: ast::binary =>
+		if (ast::is_comparison(b.op)) {
+			return typesys::lookup_builtin(&ctx.store,
+				ast::builtin::BOOL)?;
+		};
+		match (infer(ctx, b.left)?) {
+		case let t: *typesys::_type =>
+			return t;
+		case void =>
+			return infer(ctx, b.right);
+		};
+	case =>
+		return;
+	};
+};
+
+fn infer_call(
+	ctx: *context,
+	c: ast::call,
+) (*typesys::_type | void | nomem) = {
+	const id = match (c.callee.repr) {
+	case let n: ast::name =>
+		yield n.ident;
+	case =>
+		return;
+	};
+	if (find_local(ctx, id) != null) {
+		return;
+	};
+	const name = strings::join("::", id...)?;
+	defer free(name);
+	match (lookup(ctx, name)) {
+	case let obj: *object =>
+		match (obj._type.repr) {
+		case let ft: typesys::func_type =>
+			return ft.result;
+		case =>
+			return;
+		};
+	case null =>
+		return;
+	};
+};
+
+fn is_bool(t: *typesys::_type) bool = {
+	match (typesys::dealias(t).repr) {
+	case let b: ast::builtin =>
+		return b == ast::builtin::BOOL;
+	case => void;
+	};
+	return false;
+};
+
+// Typy, které se vejdou do jednoho registru a umíme je uložit.
+fn is_scalar(t: *typesys::_type) bool = is_integer(t) || is_bool(t);
+
 fn is_integer(t: *typesys::_type) bool = {
 	match (typesys::dealias(t).repr) {
 	case let b: ast::builtin =>
@@ -217,7 +353,7 @@ fn is_integer(t: *typesys::_type) bool = {
 };
 
 // Lze konstantu použít tam, kde se čeká typ t?
-fn fits(value: (u64 | void), t: *typesys::_type) bool = {
+fn fits(value: (u64 | bool | void), t: *typesys::_type) bool = {
 	const b = match (typesys::dealias(t).repr) {
 	case let b: ast::builtin =>
 		yield b;
@@ -228,6 +364,8 @@ fn fits(value: (u64 | void), t: *typesys::_type) bool = {
 	case let n: u64 =>
 		yield b == ast::builtin::SIZE
 			|| (b == ast::builtin::INT && n <= 2147483647);
+	case bool =>
+		yield b == ast::builtin::BOOL;
 	case void =>
 		yield b == ast::builtin::VOID;
 	};

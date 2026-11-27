@@ -199,6 +199,7 @@ fn walk_struct(
 fn walk_expr(ctx: *context, e: *ast::expr) (void | nomem) = {
 	match (e.repr) {
 	case u64 => void;
+	case bool => void;
 	case ast::void_literal => void;
 	case let n: ast::name =>
 		use_name(ctx, n.ident, e.pos, false, false)?;

@@ -59,7 +59,21 @@ export fn next(l: *lexer) (token | error) = {
 	case ',' =>
 		yield kind::COMMA;
 	case '=' =>
-		yield kind::EQUAL;
+		yield follow(l, '=', kind::EQUAL_EQUAL, kind::EQUAL);
+	case '<' =>
+		yield follow(l, '=', kind::LESS_EQUAL, kind::LESS);
+	case '>' =>
+		yield follow(l, '=', kind::GREATER_EQUAL, kind::GREATER);
+	case '!' =>
+		// samotné "!" zatím neumíme
+		if (peek(l) != '=') {
+			return source::diag {
+				at = pos,
+				msg = "neočekávaný znak",
+			}: error;
+		};
+		advance(l);
+		yield kind::NOT_EQUAL;
 	case '{' =>
 		yield kind::LBRACE;
 	case '(' =>
@@ -139,6 +153,15 @@ fn colon(l: *lexer) kind = {
 	return kind::DOUBLE_COLON;
 };
 
+// Dvouznakový token, pokud následuje second, jinak jednoznakový.
+fn follow(l: *lexer, second: rune, pair: kind, single: kind) kind = {
+	if (peek(l) != second) {
+		return single;
+	};
+	advance(l);
+	return pair;
+};
+
 fn is_name(r: rune) bool = ascii::isalnum(r) || r == '_';
 
 fn text(l: *lexer, start: size) str =
@@ -150,16 +173,24 @@ fn keyword(word: str) kind = {
 		yield kind::CONST;
 	case "def" =>
 		yield kind::DEF;
+	case "else" =>
+		yield kind::ELSE;
 	case "export" =>
 		yield kind::EXPORT;
+	case "false" =>
+		yield kind::FALSE;
 	case "fn" =>
 		yield kind::FN;
+	case "if" =>
+		yield kind::IF;
 	case "let" =>
 		yield kind::LET;
 	case "return" =>
 		yield kind::RETURN;
 	case "struct" =>
 		yield kind::STRUCT;
+	case "true" =>
+		yield kind::TRUE;
 	case "type" =>
 		yield kind::TYPE;
 	case "use" =>

@@ -1,6 +1,6 @@
 use source;
 
-export type ident = []str;
+export type ident = []str; // asi rozdeli řetězec pomocí ::
 
 export type import_alias = str;
 export type import_members = []str;
@@ -63,6 +63,22 @@ export type binop = enum {
 	MUL,
 	DIV,
 	MOD,
+	EQ,
+	NE,
+	LT,
+	LE,
+	GT,
+	GE,
+};
+
+export fn is_comparison(op: binop) bool = {
+	switch (op) {
+	case binop::EQ, binop::NE, binop::LT, binop::LE, binop::GT,
+			binop::GE =>
+		return true;
+	case =>
+		return false;
+	};
 };
 
 export type binary = struct {
@@ -98,10 +114,17 @@ export type call = struct {
 	args: []*expr,
 };
 
+// "if" i "else" jsou klíčová slova.
+export type if_expr = struct {
+	cond: *expr,
+	then: *expr,
+	otherwise: nullable *expr,
+};
+
 export type expr = struct {
 	pos: source::pos, // u operátoru jeho pozice
-	repr: (u64 | name | void_literal | binary | block | return_expr
-		| binding | assign | call),
+	repr: (u64 | bool | name | void_literal | binary | block | return_expr
+		| binding | assign | call | if_expr),
 };
 
 export type decl_const = struct {
