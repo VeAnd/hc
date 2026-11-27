@@ -50,7 +50,24 @@ export type store = struct {
 	addr: temp,
 };
 
-export type inst = (binary | alloc_slot | load | store);
+export type arg = struct {
+	class: class,
+	value: (u64 | temp),
+};
+
+export type call_result = struct {
+	dest: temp,
+	class: class,
+};
+
+// dest = call $symbol(args), bez result funkce nic nevrací
+export type call = struct {
+	symbol: str,
+	args: []arg,
+	result: (call_result | void),
+};
+
+export type inst = (binary | alloc_slot | load | store | call);
 
 // Návrat z funkce, void znamená bez hodnoty.
 export type ret = struct {
@@ -64,9 +81,16 @@ export type block = struct {
 	jump: ret,
 };
 
+// Příchozí hodnota parametru.
+export type param = struct {
+	temp: temp,
+	class: class,
+};
+
 export type func = struct {
 	symbol: str,
 	exported: bool,
+	params: []param,
 	result: (class | void),
 	blocks: []block,
 };

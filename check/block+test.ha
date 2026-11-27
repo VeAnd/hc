@@ -30,3 +30,13 @@ fn error_count(src: str) size = {
 	assert(error_count(
 		"fn f() int = { let x: size = 1; return x; };") == 1);
 };
+
+@test fn shadowing() void = {
+	assert(error_count(
+		"fn f() int = { let x: int = 1; { let x: size = 2; x = 3; }; return x; };") == 0);
+};
+
+@test fn initializer_scope() void = {
+	assert(error_count(
+		"fn f() int = { let x: int = x; return x; };") == 1);
+};

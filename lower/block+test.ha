@@ -22,3 +22,16 @@ use strings;
 	const result = body.jump.value as ir::temp;
 	assert(result.id == 5);
 };
+
+@test fn nested_return() void = {
+	const src = "export fn answer() int = { { return 42; }; };";
+	let p = parse::init(strings::toutf8(src), 0)!;
+	let subs: []ast::subunit = [];
+	append(subs, parse::subunit(&p)!)!;
+	let ctx = check::context { ... };
+	check::unit(&ctx, subs)!;
+	assert(len(ctx.diags) == 0);
+
+	const out = program(ctx.funcs)!;
+	assert(out.funcs[0].blocks[0].jump.value as u64 == 42);
+};

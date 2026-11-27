@@ -38,18 +38,24 @@ export type access = struct {
 	target: *local,
 };
 
+export type call = struct {
+	symbol: str,
+	args: []*expr,
+};
+
 export type expr = struct {
 	pos: source::pos,
 	result: *typesys::_type,
 	terminates: bool, // řízení se za tento výraz nedostane
 	value: (u64 | void | binary | block | return_expr | binding | assign
-		| access),
+		| access | call),
 };
 
 export type func = struct {
 	symbol: str,
 	exported: bool,
 	_type: *typesys::_type,
+	params: []*local, // v pořadí deklarace
 	body: nullable *expr, // null: jen prototyp nebo chyba v těle
 };
 
@@ -58,18 +64,42 @@ fn check_func(
 	obj: *object,
 	f: ast::decl_func,
 ) (void | nomem) = {
-	const result = match (obj._type.repr) {
+	const signature = match (obj._type.repr) {
 	case let ft: typesys::func_type =>
-		yield ft.result;
+		yield ft;
 	case =>
 		return;
 	};
+	const result = signature.result;
 	// TODO: pravidlo platí jen v kořenovém modulu
 	if (obj.name == "main") {
-		if (!obj.decl.exported || !fits(void, result)) {
+		if (!obj.decl.exported || len(signature.params) != 0
+				|| !fits(void, result)) {
 			report(ctx, obj.decl.pos,
 				"očekáváno 'export fn main() void'")?;
 		};
+	};
+
+	// parametry jsou viditelné v celém těle
+	const mark = len(ctx.scope);
+	defer delete(ctx.scope[mark..]);
+
+	const prototype = f.prototype.repr as ast::func_type;
+	let params: []*local = [];
+	for (let i = 0z; i < len(prototype.params); i += 1) {
+		const p = &prototype.params[i];
+		const t = signature.params[i];
+		if (!is_integer(t) && !(typesys::dealias(t).repr
+				is typesys::invalid)) {
+			report(ctx, p.pos, "zatím jen celočíselné parametry")?;
+		};
+		const target = alloc(local {
+			name = p.name,
+			_type = t,
+			is_const = false,
+		})?;
+		append(params, target)?;
+		append(ctx.scope, target)?;
 	};
 
 	let body: nullable *expr = null;
@@ -86,6 +116,7 @@ fn check_func(
 		symbol = obj.name,
 		exported = obj.decl.exported,
 		_type = obj._type,
+		params = params,
 		body = body,
 	})?;
 };
@@ -108,6 +139,8 @@ fn check_expr(
 		yield check_access(ctx, e.pos, n.ident, expected)?;
 	case let b: ast::binary =>
 		yield check_binary(ctx, e.pos, b, expected)?;
+	case let c: ast::call =>
+		yield check_call_value(ctx, e.pos, c, expected)?;
 	case =>
 		report(ctx, e.pos, "tento výraz jako hodnotu zatím neumím")?;
 		yield void;

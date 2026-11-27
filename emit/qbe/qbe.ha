@@ -19,7 +19,13 @@ fn emit_func(out: io::handle, f: *ir::func) (void | io::error) = {
 		fmt::fprintf(out, "{} ", letter(c))?;
 	case void => void;
 	};
-	fmt::fprintfln(out, "${}() {}", f.symbol, "{")?;
+	fmt::fprintf(out, "${}(", f.symbol)?;
+	for (let i = 0z; i < len(f.params); i += 1) {
+		const sep: str = if (i > 0) ", " else "";
+		fmt::fprintf(out, "{}{} %t{}", sep,
+			letter(f.params[i].class), f.params[i].temp.id)?;
+	};
+	fmt::fprintfln(out, ") {}", "{")?;
 	for (let b .. f.blocks) {
 		fmt::fprintfln(out, "@{}", b.label)?;
 		for (let i .. b.insts) {
@@ -58,6 +64,21 @@ fn emit_inst(out: io::handle, i: ir::inst) (void | io::error) = {
 		fmt::fprintf(out, "\tstore{} ", letter(s.class))?;
 		emit_value(out, s.value)?;
 		fmt::fprintfln(out, ", %t{}", s.addr.id)?;
+	case let c: ir::call =>
+		fmt::fprint(out, "\t")?;
+		match (c.result) {
+		case let r: ir::call_result =>
+			fmt::fprintf(out, "%t{} ={} ",
+				r.dest.id, letter(r.class))?;
+		case void => void;
+		};
+		fmt::fprintf(out, "call ${}(", c.symbol)?;
+		for (let i = 0z; i < len(c.args); i += 1) {
+			const sep: str = if (i > 0) ", " else "";
+			fmt::fprintf(out, "{}{} ", sep, letter(c.args[i].class))?;
+			emit_value(out, c.args[i].value)?;
+		};
+		fmt::fprintln(out, ")")?;
 	};
 };
 

@@ -131,8 +131,7 @@ fn decl_stmt(
 	want(p, lex::kind::SEMICOLON, "očekáván středník")?;
 };
 
-// "fn answer() int = 42;"
-// TODO: parametry a bloky
+// "fn add(a: int, b: int) int = a + b;"
 fn func_decl(
 	p: *parser,
 	u: *ast::subunit,
@@ -143,7 +142,7 @@ fn func_decl(
 	const pos = p.tok.pos;
 	const name = ident(p)?;
 	want(p, lex::kind::LPAREN, "očekávána '('")?;
-	want(p, lex::kind::RPAREN, "parametry zatím nejsou podporovány")?;
+	const params = parameters(p)?;
 	const result = type_ref(p)?;
 	let body: nullable *ast::expr = null;
 	if (accept(p, lex::kind::EQUAL)?) {
@@ -152,7 +151,7 @@ fn func_decl(
 	want(p, lex::kind::SEMICOLON, "očekáván středník")?;
 	const prototype = alloc(ast::_type {
 		pos = start,
-		repr = ast::func_type { result = result },
+		repr = ast::func_type { params = params, result = result },
 	})?;
 	append(u.decls, ast::decl {
 		pos = pos,
@@ -163,6 +162,27 @@ fn func_decl(
 			body = body,
 		},
 	})?;
+};
+
+// Parametry včetně koncové ")". Za posledním smí být čárka.
+fn parameters(p: *parser) ([]ast::param | lex::error | nomem) = {
+	let params: []ast::param = [];
+	for (p.tok.kind != lex::kind::RPAREN) {
+		const name = want(p, lex::kind::IDENT,
+			"očekáváno jméno parametru")?;
+		want(p, lex::kind::COLON, "očekávána ':'")?;
+		const t = type_ref(p)?;
+		append(params, ast::param {
+			pos = name.pos,
+			name = name.text,
+			_type = t,
+		})?;
+		if (!accept(p, lex::kind::COMMA)?) {
+			break;
+		};
+	};
+	want(p, lex::kind::RPAREN, "očekávána ')'")?;
+	return params;
 };
 
 fn def_decl(
@@ -299,7 +319,7 @@ fn expr(p: *parser) (ast::expr | lex::error | nomem) = {
 };
 
 fn term(p: *parser) (ast::expr | lex::error | nomem) = {
-	let left = primary(p)?;
+	let left = postfix(p)?;
 	for (true) {
 		const op = switch (p.tok.kind) {
 		case lex::kind::STAR =>
@@ -312,7 +332,7 @@ fn term(p: *parser) (ast::expr | lex::error | nomem) = {
 			break;
 		};
 		const pos = advance(p)?.pos;
-		const right = primary(p)?;
+		const right = postfix(p)?;
 		left = combine(op, pos, left, right)?;
 	};
 	return left;
@@ -330,6 +350,35 @@ fn combine(
 		pos = pos,
 		repr = ast::binary { op = op, left = l, right = r },
 	};
+};
+
+// Volání váže silněji než binární operátory.
+fn postfix(p: *parser) (ast::expr | lex::error | nomem) = {
+	let result = primary(p)?;
+	for (p.tok.kind == lex::kind::LPAREN) {
+		const pos = advance(p)?.pos;
+		const args = arguments(p)?;
+		const callee = alloc(result)?;
+		result = ast::expr {
+			pos = pos,
+			repr = ast::call { callee = callee, args = args },
+		};
+	};
+	return result;
+};
+
+// Argumenty včetně koncové ")". Za posledním smí být čárka.
+fn arguments(p: *parser) ([]*ast::expr | lex::error | nomem) = {
+	let args: []*ast::expr = [];
+	for (p.tok.kind != lex::kind::RPAREN) {
+		const arg = expr(p)?;
+		append(args, alloc(arg)?)?;
+		if (!accept(p, lex::kind::COMMA)?) {
+			break;
+		};
+	};
+	want(p, lex::kind::RPAREN, "očekávána ')'")?;
+	return args;
 };
 
 // Číslo, void, jméno, blok nebo výraz v závorkách.

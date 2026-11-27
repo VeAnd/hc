@@ -39,8 +39,14 @@ export type struct_type = struct {
 	fields: []field,
 };
 
-// TODO: parametry
+export type param = struct {
+	pos: source::pos,
+	name: str,
+	_type: *_type,
+};
+
 export type func_type = struct {
+	params: []param,
 	result: *_type,
 };
 
@@ -87,10 +93,15 @@ export type assign = struct {
 	value: *expr,
 };
 
+export type call = struct {
+	callee: *expr,
+	args: []*expr,
+};
+
 export type expr = struct {
 	pos: source::pos, // u operátoru jeho pozice
 	repr: (u64 | name | void_literal | binary | block | return_expr
-		| binding | assign),
+		| binding | assign | call),
 };
 
 export type decl_const = struct {

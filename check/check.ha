@@ -151,9 +151,27 @@ fn walk_type(
 	case let st: ast::struct_type =>
 		yield walk_struct(ctx, st)?;
 	case let ft: ast::func_type =>
-		const result = walk_type(ctx, ft.result, false)?;
-		yield typesys::lookup_func(&ctx.store, result)?;
+		yield walk_func(ctx, ft)?;
 	};
+};
+
+fn walk_func(
+	ctx: *context,
+	ft: ast::func_type,
+) (*typesys::_type | nomem) = {
+	let params: []*typesys::_type = [];
+	for (let i = 0z; i < len(ft.params); i += 1) {
+		const p = &ft.params[i];
+		for (let j = 0z; j < i; j += 1) {
+			if (ft.params[j].name == p.name) {
+				report(ctx, p.pos, "duplicitní jméno parametru")?;
+			};
+		};
+		const t = walk_type(ctx, p._type, false)?;
+		append(params, t)?;
+	};
+	const result = walk_type(ctx, ft.result, false)?;
+	return typesys::lookup_func(&ctx.store, params, result);
 };
 
 fn walk_struct(

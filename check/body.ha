@@ -2,6 +2,7 @@
 // Všechny funkce vracejí po ohlášené chybě void.
 use ast;
 use source;
+use strings;
 use typesys;
 
 fn check_body(
@@ -82,6 +83,9 @@ fn check_stmt(
 		yield check_return(ctx, e.pos, r, result)?;
 	case let b: ast::block =>
 		yield check_block(ctx, e.pos, b, result)?;
+	case let c: ast::call =>
+		// výsledek volání se smí zahodit
+		yield check_call(ctx, e.pos, c)?;
 	case ast::void_literal =>
 		const t = void_type(ctx)?;
 		yield check_constant(ctx, e.pos, void, t)?;
@@ -230,6 +234,92 @@ fn check_access(
 		result = expected,
 		terminates = false,
 		value = access { target = target },
+	})?;
+};
+
+// Volání použité jako hodnota: návratový typ musí odpovídat.
+fn check_call_value(
+	ctx: *context,
+	pos: source::pos,
+	c: ast::call,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	const checked = match (check_call(ctx, pos, c)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	if (typesys::dealias(checked.result).repr is typesys::invalid) {
+		return;
+	};
+	if (checked.result != expected) {
+		report(ctx, pos, "návratový typ funkce neodpovídá")?;
+		return;
+	};
+	return checked;
+};
+
+// Zatím jen přímé volání funkce podle jména.
+fn check_call(
+	ctx: *context,
+	pos: source::pos,
+	c: ast::call,
+) (*expr | void | nomem) = {
+	const id = match (c.callee.repr) {
+	case let n: ast::name =>
+		yield n.ident;
+	case =>
+		report(ctx, pos, "volat lze jen funkci podle jména")?;
+		return;
+	};
+	// lokální proměnná zastíní funkci stejného jména
+	if (find_local(ctx, id) != null) {
+		report(ctx, pos, "proměnnou nelze volat")?;
+		return;
+	};
+	const name = strings::join("::", id...)?;
+	defer free(name);
+	const obj = match (lookup(ctx, name)) {
+	case let obj: *object =>
+		yield obj;
+	case null =>
+		report(ctx, pos, "neznámá funkce")?;
+		return;
+	};
+	if (!(obj.decl.decl is ast::decl_func)) {
+		report(ctx, pos, "jméno neoznačuje funkci")?;
+		return;
+	};
+	const signature = match (obj._type.repr) {
+	case let ft: typesys::func_type =>
+		yield ft;
+	case =>
+		return;
+	};
+	if (len(c.args) != len(signature.params)) {
+		report(ctx, pos, "nesprávný počet argumentů")?;
+		return;
+	};
+
+	let args: []*expr = [];
+	let failed = false;
+	for (let i = 0z; i < len(c.args); i += 1) {
+		match (check_expr(ctx, c.args[i], signature.params[i])?) {
+		case let x: *expr =>
+			append(args, x)?;
+		case void =>
+			failed = true;
+		};
+	};
+	if (failed) {
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = signature.result,
+		terminates = false,
+		value = call { symbol = obj.name, args = args },
 	})?;
 };
 

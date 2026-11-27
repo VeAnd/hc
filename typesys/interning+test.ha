@@ -35,3 +35,16 @@ use ast;
 		abort();
 	};
 };
+
+@test fn func_types() void = {
+	let s = store { ... };
+	defer finish(&s);
+	const t = lookup_builtin(&s, ast::builtin::INT)!;
+	let a: []*_type = [];
+	append(a, t)!;
+	let b: []*_type = [];
+	append(b, t)!;
+	const f = lookup_func(&s, a, t)!;
+	assert(lookup_func(&s, b, t)! == f);
+	assert(lookup_func(&s, [], t)! != f);
+};

@@ -22,8 +22,9 @@ export type alias_type = struct {
 	underlying: nullable *_type,
 };
 
-// Typ funkce, TODO: parametry
+// Typ funkce.
 export type func_type = struct {
+	params: []*_type,
 	result: *_type,
 };
 
@@ -97,18 +98,27 @@ export fn lookup_struct(s: *store, fields: []field) (*_type | nomem) = {
 	return add(s, shape, struct_type { fields = fields });
 };
 
-// Funkce sama nemá velikost.
-export fn lookup_func(s: *store, result: *_type) (*_type | nomem) = {
+// Funkce sama nemá velikost. Přebírá vlastnictví params.
+export fn lookup_func(
+	s: *store,
+	params: []*_type,
+	result: *_type,
+) (*_type | nomem) = {
 	for (let t .. s.types) {
 		match (t.repr) {
 		case let other: func_type =>
-			if (other.result == result) {
+			if (other.result == result
+					&& same_types(other.params, params)) {
+				free(params);
 				return t;
 			};
 		case => void;
 		};
 	};
-	return add(s, unknown(), func_type { result = result });
+	return add(s, unknown(), func_type {
+		params = params,
+		result = result,
+	});
 };
 
 // Každé volání vytvoří nový, odlišný typ. Jméno si store jen půjčuje.
@@ -145,6 +155,8 @@ export fn finish(s: *store) void = {
 		match (t.repr) {
 		case let st: struct_type =>
 			free(st.fields);
+		case let ft: func_type =>
+			free(ft.params);
 		case => void;
 		};
 		free(t);
@@ -165,6 +177,18 @@ fn same_fields(a: []field, b: []field) bool = {
 	};
 	for (let i = 0z; i < len(a); i += 1) {
 		if (a[i].name != b[i].name || a[i]._type != b[i]._type) {
+			return false;
+		};
+	};
+	return true;
+};
+
+fn same_types(a: []*_type, b: []*_type) bool = {
+	if (len(a) != len(b)) {
+		return false;
+	};
+	for (let i = 0z; i < len(a); i += 1) {
+		if (a[i] != b[i]) {
 			return false;
 		};
 	};

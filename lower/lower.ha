@@ -38,6 +38,7 @@ export fn program(funcs: []check::func) (ir::program | error | nomem) = {
 			slots = [],
 			jump = ir::ret { value = void },
 		};
+		const params = lower_params(&bld, f.params)?;
 		const value = lower_expr(&bld, body)?;
 		const jump = if (body.terminates) bld.jump
 			else ir::ret { value = value };
@@ -50,11 +51,35 @@ export fn program(funcs: []check::func) (ir::program | error | nomem) = {
 		append(result.funcs, ir::func {
 			symbol = f.symbol, // TODO: mangling jmen s "::"
 			exported = f.exported,
+			params = params,
 			result = class,
 			blocks = blocks,
 		})?;
 	};
 	return result;
+};
+
+// Parametry dostanou sloty jako lokální proměnné, aby do nich šlo
+// přiřazovat.
+fn lower_params(
+	bld: *builder,
+	targets: []*check::local,
+) ([]ir::param | error | nomem) = {
+	let params: []ir::param = [];
+	for (let target .. targets) {
+		const class = class_of(target._type)?;
+		const value = new_temp(bld);
+		append(params, ir::param { temp = value, class = class })?;
+	};
+	for (let i = 0z; i < len(targets); i += 1) {
+		const addr = add_slot(bld, targets[i])?;
+		append(bld.insts, ir::store {
+			class = params[i].class,
+			value = params[i].temp,
+			addr = addr,
+		})?;
+	};
+	return params;
 };
 
 // Doplní instrukce a vrátí místo, kde je výsledek.
@@ -71,6 +96,8 @@ fn lower_expr(
 		yield lower_binary(bld, e.result, b)?;
 	case let a: check::access =>
 		yield lower_access(bld, a)?;
+	case let c: check::call =>
+		yield lower_call(bld, e.result, c)?;
 	case let b: check::block =>
 		for (let item .. b.exprs) {
 			lower_expr(bld, item)?;
@@ -126,15 +153,54 @@ fn lower_binding(
 	bld: *builder,
 	b: check::binding,
 ) (void | error | nomem) = {
+	add_slot(bld, b.target)?;
+	lower_store(bld, b.target, b.init)?;
+};
+
+// Vyhradí proměnné místo na zásobníku a vrátí jeho adresu.
+fn add_slot(
+	bld: *builder,
+	target: *check::local,
+) (ir::temp | nomem) = {
 	const addr = new_temp(bld);
-	const shape = b.target._type.layout;
+	const shape = target._type.layout;
 	append(bld.insts, ir::alloc_slot {
 		dest = addr,
 		bytes = shape.bytes,
 		alignment = shape.alignment,
 	})?;
-	append(bld.slots, slot { target = b.target, addr = addr })?;
-	lower_store(bld, b.target, b.init)?;
+	append(bld.slots, slot { target = target, addr = addr })?;
+	return addr;
+};
+
+// Argumenty se vyhodnocují zleva doprava.
+fn lower_call(
+	bld: *builder,
+	t: *typesys::_type,
+	c: check::call,
+) (ir::temp | void | error | nomem) = {
+	let args: []ir::arg = [];
+	for (let item .. c.args) {
+		const value = operand(bld, item)?;
+		const class = class_of(item.result)?;
+		append(args, ir::arg { class = class, value = value })?;
+	};
+	match (result_class(t)?) {
+	case let class: ir::class =>
+		const dest = new_temp(bld);
+		append(bld.insts, ir::call {
+			symbol = c.symbol, // TODO: mangling jmen s "::"
+			args = args,
+			result = ir::call_result { dest = dest, class = class },
+		})?;
+		return dest;
+	case void =>
+		append(bld.insts, ir::call {
+			symbol = c.symbol,
+			args = args,
+			result = void,
+		})?;
+	};
 };
 
 fn lower_store(
