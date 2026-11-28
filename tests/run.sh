@@ -59,7 +59,6 @@ run answer2 42
 run answer3 42
 run answer4 6
 run answer5 42
-run answer10 42
 run call 42
 run fact 120
 run loop 120
@@ -74,6 +73,7 @@ reject answer6
 reject answer7
 reject answer8
 reject answer9
+reject answer10
 reject answer11
 reject answer12
 reject division
