@@ -65,6 +65,8 @@ run fact 120
 run loop 120
 run primes 25
 run logic 21
+run swap 42
+run pointers 42
 
 reject answer6
 reject answer7

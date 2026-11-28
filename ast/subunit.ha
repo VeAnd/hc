@@ -96,6 +96,8 @@ export type binary = struct {
 export type unop = enum {
 	NEG, // "-"
 	NOT, // "!"
+	ADDR, // "&"
+	DEREF, // "*"
 };
 
 export type unary = struct {

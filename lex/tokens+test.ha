@@ -76,8 +76,17 @@ use strings;
 	for (let want .. expected) {
 		assert(next(&l)!.kind == want);
 	};
-	let a = init(strings::toutf8("&"), 0);
-	assert(next(&a) is error);
 	let b = init(strings::toutf8("|"), 0);
 	assert(next(&b) is error);
+};
+
+@test fn ampersand() void = {
+	let l = init(strings::toutf8("&x && &y"), 0);
+	const expected = [
+		kind::AMPERSAND, kind::IDENT, kind::AND_AND, kind::AMPERSAND,
+		kind::IDENT, kind::EOF,
+	];
+	for (let want .. expected) {
+		assert(next(&l)!.kind == want);
+	};
 };

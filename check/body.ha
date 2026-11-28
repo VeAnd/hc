@@ -150,7 +150,7 @@ fn check_initializer(
 	};
 	if (!is_scalar(t)) {
 		report(ctx, pos,
-			"zatím jen proměnné typu int, size a bool")?;
+			"zatím jen proměnné typu int, size, bool a ukazatele")?;
 		return;
 	};
 	return check_expr(ctx, init, t);
@@ -165,13 +165,18 @@ fn check_assign(
 	match (a.target.repr) {
 	case let n: ast::name =>
 		found = find_local(ctx, n.ident);
+	case let u: ast::unary =>
+		if (u.op == ast::unop::DEREF) {
+			return check_indirect_assign(ctx, pos, a, u.operand);
+		};
 	case => void;
 	};
 	const target = match (found) {
 	case let l: *local =>
 		yield l;
 	case null =>
-		report(ctx, pos, "přiřadit lze jen do lokální proměnné")?;
+		report(ctx, pos,
+			"přiřadit lze jen do lokální proměnné nebo přes ukazatel")?;
 		return;
 	};
 	if (target.is_const) {
@@ -180,8 +185,8 @@ fn check_assign(
 	};
 	const checked: (*expr | void) = match (a.op) {
 	case let op: ast::binop =>
-		// "x op= v" je totéž co "x = x op v"
-		// TODO: s ukazateli vyhodnotit cíl jen jednou
+		// "x op= v" je totéž co "x = x op v", čtení proměnné nemá
+		// vedlejší účinky
 		const operation = ast::binary {
 			op = op,
 			left = a.target,
@@ -203,6 +208,47 @@ fn check_assign(
 		result = t,
 		terminates = false,
 		value = assign { target = target, value = value },
+	})?;
+};
+
+// "*p = v" a "*p op= v"
+fn check_indirect_assign(
+	ctx: *context,
+	pos: source::pos,
+	a: ast::assign,
+	operand: *ast::expr,
+) (*expr | void | nomem) = {
+	const addr = match (check_pointer(ctx, a.target.pos, operand)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	const referent = referent_of(addr.result) as *typesys::_type;
+	if (a.op is ast::binop && !is_integer(referent)) {
+		report(ctx, pos, "aritmetika vyžaduje celočíselný typ")?;
+		return;
+	};
+	const value = match (check_expr(ctx, a.value, referent)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	match (a.op) {
+	case let op: ast::binop =>
+		if (is_zero_division(op, value)) {
+			report(ctx, pos, "dělení nulou")?;
+			return;
+		};
+	case void => void;
+	};
+	const t = void_type(ctx)?;
+	return alloc(expr {
+		pos = pos,
+		result = t,
+		terminates = false,
+		value = indirect_assign { addr = addr, op = a.op, value = value },
 	})?;
 };
 

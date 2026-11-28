@@ -208,7 +208,11 @@ fn walk_expr(ctx: *context, e: *ast::expr) (void | nomem) = {
 		walk_expr(ctx, b.left)?;
 		walk_expr(ctx, b.right)?;
 	case let u: ast::unary =>
-		walk_expr(ctx, u.operand)?;
+		if (u.op == ast::unop::ADDR || u.op == ast::unop::DEREF) {
+			report(ctx, e.pos, "v inicializátoru to zatím neumím")?;
+		} else {
+			walk_expr(ctx, u.operand)?;
+		};
 	case =>
 		report(ctx, e.pos, "v inicializátoru to zatím neumím")?;
 	};

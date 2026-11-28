@@ -66,16 +66,18 @@ export fn next(l: *lexer) (token | error) = {
 		yield follow(l, '=', kind::GREATER_EQUAL, kind::GREATER);
 	case '!' =>
 		yield follow(l, '=', kind::NOT_EQUAL, kind::EXCLAMATION);
-	case '&', '|' =>
-		// samotné "&" a "|" zatím neumíme
-		if (peek(l) != r) {
+	case '&' =>
+		yield follow(l, '&', kind::AND_AND, kind::AMPERSAND);
+	case '|' =>
+		// samotné "|" zatím neumíme
+		if (peek(l) != '|') {
 			return source::diag {
 				at = pos,
 				msg = "neočekávaný znak",
 			}: error;
 		};
 		advance(l);
-		yield if (r == '&') kind::AND_AND else kind::OR_OR;
+		yield kind::OR_OR;
 	case '{' =>
 		yield kind::LBRACE;
 	case '(' =>

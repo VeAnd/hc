@@ -30,7 +30,8 @@
 
 @test fn parameter_errors() void = {
 	assert(error_count("fn f(a: int, a: int) void = void;") == 1);
-	assert(error_count("fn f(a: *int) void = void;") == 1);
+	assert(error_count(
+		"type s = struct { x: int }; fn f(a: s) void = void;") == 1);
 	assert(error_count(
 		"fn f(a: int) void = void; fn g() int = a;") == 1);
 	assert(error_count("export fn main(a: int) void = void;") == 1);

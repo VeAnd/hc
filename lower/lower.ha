@@ -122,6 +122,14 @@ fn lower_expr(
 		yield void;
 	case let a: check::access =>
 		yield lower_access(bld, a)?;
+	case let a: check::address =>
+		// slot proměnné je přímo její adresa
+		yield slot_of(bld, a.target)?;
+	case let d: check::deref =>
+		yield lower_deref(bld, e.result, d)?;
+	case let a: check::indirect_assign =>
+		lower_indirect_assign(bld, a)?;
+		yield void;
 	case let c: check::call =>
 		yield lower_call(bld, e.result, c)?;
 	case let b: check::block =>
@@ -160,7 +168,8 @@ fn lower_binary(
 	return dest;
 };
 
-// "-x" je "0 - x", "!x" je porovnání s nulou.
+// "-x" je "0 - x", "!x" je porovnání s nulou. "&" a "*" mají v typovaném
+// stromu vlastní uzly.
 fn lower_unary(
 	bld: *builder,
 	t: *typesys::_type,
@@ -186,6 +195,8 @@ fn lower_unary(
 			left = value,
 			right = 0u64,
 		})?;
+	case ast::unop::ADDR, ast::unop::DEREF =>
+		abort("očekáván unární operátor \"-\" nebo \"!\"");
 	};
 	return dest;
 };
@@ -246,15 +257,92 @@ fn lower_access(
 	a: check::access,
 ) (ir::temp | error | nomem) = {
 	const addr = slot_of(bld, a.target)?;
-	const class = class_of(a.target._type)?;
+	return load_value(bld, a.target._type, addr);
+};
+
+fn lower_deref(
+	bld: *builder,
+	t: *typesys::_type,
+	d: check::deref,
+) (ir::temp | error | nomem) = {
+	const addr = pointer_operand(bld, d.operand)?;
+	return load_value(bld, t, addr);
+};
+
+// "*p = v" a "*p op= v". Adresa se vyhodnotí jen jednou. U složeného
+// přiřazení se stará hodnota čte před pravou stranou, stejně jako
+// u proměnné.
+fn lower_indirect_assign(
+	bld: *builder,
+	a: check::indirect_assign,
+) (void | error | nomem) = {
+	const addr = pointer_operand(bld, a.addr)?;
+	const t = a.value.result; // typ odkazované hodnoty
+	const value: (u64 | ir::temp) = match (a.op) {
+	case let op: ast::binop =>
+		const old = load_value(bld, t, addr)?;
+		const right = operand(bld, a.value)?;
+		const class = class_of(t)?;
+		const dest = new_temp(bld);
+		append(bld.insts, ir::binary {
+			dest = dest,
+			class = class,
+			op = operation(op, is_unsigned(t)),
+			left = old,
+			right = right,
+		})?;
+		yield dest;
+	case void =>
+		yield operand(bld, a.value)?;
+	};
+	store_value(bld, t, value, addr)?;
+};
+
+// Hodnota ukazatele je vždy v dočasné hodnotě, ukazatelové konstanty
+// zatím nejsou.
+fn pointer_operand(
+	bld: *builder,
+	e: *check::expr,
+) (ir::temp | error | nomem) = {
+	return match (operand(bld, e)?) {
+	case let t: ir::temp =>
+		yield t;
+	case u64 =>
+		yield "adresa nesmí být konstanta": error;
+	};
+};
+
+// Přečte z paměti hodnotu typu t.
+fn load_value(
+	bld: *builder,
+	t: *typesys::_type,
+	addr: ir::temp,
+) (ir::temp | error | nomem) = {
+	const class = class_of(t)?;
 	const dest = new_temp(bld);
 	append(bld.insts, ir::load {
 		dest = dest,
 		class = class,
-		is_byte = is_bool(a.target._type),
+		is_byte = is_bool(t),
 		addr = addr,
 	})?;
 	return dest;
+};
+
+// Zapíše do paměti hodnotu typu t.
+fn store_value(
+	bld: *builder,
+	t: *typesys::_type,
+	value: (u64 | ir::temp),
+	addr: ir::temp,
+) (void | error | nomem) = {
+	const class = class_of(t)?;
+	append(bld.insts, ir::store {
+		class = class,
+		is_byte = is_bool(t),
+		value = value,
+		addr = addr,
+	})?;
 };
 
 fn lower_binding(
@@ -318,13 +406,7 @@ fn lower_store(
 ) (void | error | nomem) = {
 	const value = operand(bld, e)?;
 	const addr = slot_of(bld, target)?;
-	const class = class_of(target._type)?;
-	append(bld.insts, ir::store {
-		class = class,
-		is_byte = is_bool(target._type),
-		value = value,
-		addr = addr,
-	})?;
+	store_value(bld, target._type, value, addr)?;
 };
 
 fn lower_return(

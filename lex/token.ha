@@ -19,6 +19,7 @@ export type kind = enum {
 	TYPE,
 	USE,
 	// interpunkce
+	AMPERSAND, // &
 	AND_AND, // &&
 	COLON, // :
 	COMMA, // ,

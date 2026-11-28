@@ -299,7 +299,7 @@ fn named(id: ast::ident) (ast::builtin | ast::name) = {
 };
 
 // Priority od nejslabší: "||", "&&", "==" "!=", potom "<" "<=" ">" ">=",
-// potom "+" "-" a "*" "/" "%", nakonec unární "-" a "!".
+// potom "+" "-" a "*" "/" "%", nakonec unární "-" "!" "&" "*".
 // Všechny binární operátory jsou levě asociativní.
 fn expr(p: *parser) (ast::expr | lex::error | nomem) = {
 	let left = conjunction(p)?;
@@ -420,6 +420,10 @@ fn unary(p: *parser) (ast::expr | lex::error | nomem) = {
 		yield ast::unop::NEG;
 	case lex::kind::EXCLAMATION =>
 		yield ast::unop::NOT;
+	case lex::kind::AMPERSAND =>
+		yield ast::unop::ADDR;
+	case lex::kind::STAR =>
+		yield ast::unop::DEREF;
 	case =>
 		return postfix(p);
 	};

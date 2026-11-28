@@ -21,6 +21,23 @@ export type unary = struct {
 	operand: *expr,
 };
 
+// "&x"
+export type address = struct {
+	target: *local,
+};
+
+// "*p" jako hodnota
+export type deref = struct {
+	operand: *expr,
+};
+
+// "*p = v" nebo "*p op= v"; adresa se vyhodnotí jen jednou
+export type indirect_assign = struct {
+	addr: *expr,
+	op: (void | ast::binop),
+	value: *expr,
+};
+
 export type block = struct {
 	exprs: []*expr,
 };
@@ -71,7 +88,7 @@ export type expr = struct {
 	terminates: bool, // řízení se za tento výraz nedostane
 	value: (u64 | bool | void | binary | block | return_expr | binding
 		| assign | access | call | if_expr | for_loop | break_stmt
-		| continue_stmt | unary),
+		| continue_stmt | unary | address | deref | indirect_assign),
 };
 
 export type func = struct {
@@ -115,7 +132,7 @@ fn check_func(
 		if (!is_scalar(t) && !(typesys::dealias(t).repr
 				is typesys::invalid)) {
 			report(ctx, p.pos,
-				"zatím jen parametry typu int, size a bool")?;
+				"zatím jen parametry typu int, size, bool a ukazatele")?;
 		};
 		const target = alloc(local {
 			name = p.name,
@@ -220,16 +237,9 @@ fn check_binary(
 	case void =>
 		return;
 	};
-	// TODO: po zavedení eval/ hlídat i složené konstantní výrazy
-	if (b.op == ast::binop::DIV || b.op == ast::binop::MOD) {
-		match (right.value) {
-		case let n: u64 =>
-			if (n == 0) {
-				report(ctx, pos, "dělení nulou")?;
-				return;
-			};
-		case => void;
-		};
+	if (is_zero_division(b.op, right)) {
+		report(ctx, pos, "dělení nulou")?;
+		return;
 	};
 	return alloc(expr {
 		pos = pos,
@@ -237,6 +247,20 @@ fn check_binary(
 		terminates = false,
 		value = binary { op = b.op, left = left, right = right },
 	})?;
+};
+
+// Dělení konstantní nulou.
+// TODO: po zavedení eval/ hlídat i složené konstantní výrazy
+fn is_zero_division(op: ast::binop, right: *expr) bool = {
+	if (op != ast::binop::DIV && op != ast::binop::MOD) {
+		return false;
+	};
+	return match (right.value) {
+	case let n: u64 =>
+		yield n == 0;
+	case =>
+		yield false;
+	};
 };
 
 // "&&" a "||": oba operandy i výsledek jsou bool.
@@ -270,7 +294,7 @@ fn check_logical(
 	})?;
 };
 
-// "!x" pro bool, "-x" pro znaménkový celočíselný typ.
+// "!x" pro bool, "-x" pro znaménkový celočíselný typ, "&x" a "*p".
 fn check_unary(
 	ctx: *context,
 	pos: source::pos,
@@ -278,6 +302,10 @@ fn check_unary(
 	expected: *typesys::_type,
 ) (*expr | void | nomem) = {
 	switch (u.op) {
+	case ast::unop::ADDR =>
+		return check_address(ctx, pos, u.operand, expected);
+	case ast::unop::DEREF =>
+		return check_deref(ctx, pos, u.operand, expected);
 	case ast::unop::NOT =>
 		if (!is_bool(expected)) {
 			report(ctx, pos, "výsledkem logické operace je bool")?;
@@ -321,6 +349,114 @@ fn check_unary(
 	})?;
 };
 
+// "&x": adresa lokální proměnné nebo parametru.
+fn check_address(
+	ctx: *context,
+	pos: source::pos,
+	e: *ast::expr,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	let found: nullable *local = null;
+	match (e.repr) {
+	case let n: ast::name =>
+		found = find_local(ctx, n.ident);
+	case => void;
+	};
+	const target = match (found) {
+	case let l: *local =>
+		yield l;
+	case null =>
+		report(ctx, pos, "adresu lze vzít jen od lokální proměnné")?;
+		return;
+	};
+	// bez typů "const" by šla konstanta přes ukazatel změnit
+	if (target.is_const) {
+		report(ctx, pos, "adresu konstanty zatím vzít nelze")?;
+		return;
+	};
+	if (typesys::dealias(target._type).repr is typesys::invalid) {
+		return;
+	};
+	const t = typesys::lookup_pointer(&ctx.store, target._type)?;
+	if (typesys::dealias(expected) != t) {
+		report(ctx, pos, "typ ukazatele neodpovídá")?;
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		terminates = false,
+		value = address { target = target },
+	})?;
+};
+
+// "*p" jako hodnota.
+fn check_deref(
+	ctx: *context,
+	pos: source::pos,
+	e: *ast::expr,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	const addr = match (check_pointer(ctx, pos, e)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	if (referent_of(addr.result) as *typesys::_type != expected) {
+		report(ctx, pos, "typ odkazované hodnoty neodpovídá")?;
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		terminates = false,
+		value = deref { operand = addr },
+	})?;
+};
+
+// Operand "*": ukazatel na hodnotu, kterou umíme číst a zapisovat.
+// pos je pozice operátoru "*".
+fn check_pointer(
+	ctx: *context,
+	pos: source::pos,
+	e: *ast::expr,
+) (*expr | void | nomem) = {
+	const t = match (infer(ctx, e)?) {
+	case let t: *typesys::_type =>
+		yield t;
+	case void =>
+		// kontrola proti libovolnému ukazateli ohlásí příčinu,
+		// např. neznámou proměnnou
+		const int_type = typesys::lookup_builtin(&ctx.store,
+			ast::builtin::INT)?;
+		const guess = typesys::lookup_pointer(&ctx.store, int_type)?;
+		if (check_expr(ctx, e, guess)? is *expr) {
+			report(ctx, pos, "dereferencovat lze jen ukazatel")?;
+		};
+		return;
+	};
+	if (typesys::dealias(t).repr is typesys::invalid) {
+		return;
+	};
+	const referent = match (referent_of(t)) {
+	case let r: *typesys::_type =>
+		yield r;
+	case void =>
+		report(ctx, pos, "dereferencovat lze jen ukazatel")?;
+		return;
+	};
+	if (typesys::dealias(referent).repr is typesys::invalid) {
+		return;
+	};
+	if (!is_scalar(referent)) {
+		report(ctx, pos,
+			"přes ukazatel zatím umím jen int, size, bool a ukazatele")?;
+		return;
+	};
+	return check_expr(ctx, e, t);
+};
+
 // Porovnání: operandy mají stejný typ, výsledek je bool.
 fn check_comparison(
 	ctx: *context,
@@ -347,7 +483,7 @@ fn check_comparison(
 		return;
 	};
 	const equality = b.op == ast::binop::EQ || b.op == ast::binop::NE;
-	if (!is_integer(t) && !(equality && is_bool(t))) {
+	if (!is_integer(t) && !(equality && (is_bool(t) || is_pointer(t)))) {
 		report(ctx, pos, "tyto hodnoty nelze porovnat")?;
 		return;
 	};
@@ -390,7 +526,19 @@ fn infer(
 	case let c: ast::call =>
 		return infer_call(ctx, c);
 	case let u: ast::unary =>
-		return infer(ctx, u.operand);
+		switch (u.op) {
+		case ast::unop::NEG, ast::unop::NOT =>
+			return infer(ctx, u.operand);
+		case ast::unop::ADDR =>
+			return infer_address(ctx, u.operand);
+		case ast::unop::DEREF =>
+			match (infer(ctx, u.operand)?) {
+			case let t: *typesys::_type =>
+				return referent_of(t);
+			case void =>
+				return;
+			};
+		};
 	case let b: ast::binary =>
 		if (ast::is_comparison(b.op)) {
 			return typesys::lookup_builtin(&ctx.store,
@@ -401,6 +549,23 @@ fn infer(
 			return t;
 		case void =>
 			return infer(ctx, b.right);
+		};
+	case =>
+		return;
+	};
+};
+
+fn infer_address(
+	ctx: *context,
+	e: *ast::expr,
+) (*typesys::_type | void | nomem) = {
+	match (e.repr) {
+	case let n: ast::name =>
+		match (find_local(ctx, n.ident)) {
+		case let l: *local =>
+			return typesys::lookup_pointer(&ctx.store, l._type)?;
+		case null =>
+			return;
 		};
 	case =>
 		return;
@@ -453,8 +618,21 @@ fn is_signed(t: *typesys::_type) bool = {
 	return false;
 };
 
+fn is_pointer(t: *typesys::_type) bool = referent_of(t) is *typesys::_type;
+
+// Na co ukazatel ukazuje. Pro jiné typy než ukazatele vrací void.
+fn referent_of(t: *typesys::_type) (*typesys::_type | void) = {
+	match (typesys::dealias(t).repr) {
+	case let p: typesys::pointer_type =>
+		return p.referent;
+	case =>
+		return;
+	};
+};
+
 // Typy, které se vejdou do jednoho registru a umíme je uložit.
-fn is_scalar(t: *typesys::_type) bool = is_integer(t) || is_bool(t);
+fn is_scalar(t: *typesys::_type) bool =
+	is_integer(t) || is_bool(t) || is_pointer(t);
 
 fn is_integer(t: *typesys::_type) bool = {
 	match (typesys::dealias(t).repr) {
