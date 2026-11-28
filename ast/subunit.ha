@@ -70,6 +70,8 @@ export type binop = enum {
 	LE,
 	GT,
 	GE,
+	LAND, // "&&"
+	LOR, // "||"
 };
 
 export fn is_comparison(op: binop) bool = {
@@ -82,10 +84,23 @@ export fn is_comparison(op: binop) bool = {
 	};
 };
 
+export fn is_logical(op: binop) bool =
+	op == binop::LAND || op == binop::LOR;
+
 export type binary = struct {
 	op: binop,
 	left: *expr,
 	right: *expr,
+};
+
+export type unop = enum {
+	NEG, // "-"
+	NOT, // "!"
+};
+
+export type unary = struct {
+	op: unop,
+	operand: *expr,
 };
 
 export type block = struct {
@@ -106,6 +121,7 @@ export type binding = struct {
 };
 
 export type assign = struct {
+	op: (void | binop), // u "+=" apod. příslušná operace
 	target: *expr,
 	value: *expr,
 };
@@ -136,7 +152,7 @@ export type expr = struct {
 	pos: source::pos, // u operátoru jeho pozice
 	repr: (u64 | bool | name | void_literal | binary | block | return_expr
 		| binding | assign | call | if_expr | for_loop | break_stmt
-		| continue_stmt),
+		| continue_stmt | unary),
 };
 
 export type decl_const = struct {

@@ -1,1 +1,1 @@
-fn answer() int = { return 42; };
+export fn answer() int = { return 42; };

@@ -207,6 +207,8 @@ fn walk_expr(ctx: *context, e: *ast::expr) (void | nomem) = {
 	case let b: ast::binary =>
 		walk_expr(ctx, b.left)?;
 		walk_expr(ctx, b.right)?;
+	case let u: ast::unary =>
+		walk_expr(ctx, u.operand)?;
 	case =>
 		report(ctx, e.pos, "v inicializátoru to zatím neumím")?;
 	};

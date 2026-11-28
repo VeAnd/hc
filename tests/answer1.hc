@@ -1,1 +1,1 @@
-fn answer() int = 6 * 7;
+export fn answer() int = 6 * 7;

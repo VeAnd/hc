@@ -65,15 +65,17 @@ export fn next(l: *lexer) (token | error) = {
 	case '>' =>
 		yield follow(l, '=', kind::GREATER_EQUAL, kind::GREATER);
 	case '!' =>
-		// samotné "!" zatím neumíme
-		if (peek(l) != '=') {
+		yield follow(l, '=', kind::NOT_EQUAL, kind::EXCLAMATION);
+	case '&', '|' =>
+		// samotné "&" a "|" zatím neumíme
+		if (peek(l) != r) {
 			return source::diag {
 				at = pos,
 				msg = "neočekávaný znak",
 			}: error;
 		};
 		advance(l);
-		yield kind::NOT_EQUAL;
+		yield if (r == '&') kind::AND_AND else kind::OR_OR;
 	case '{' =>
 		yield kind::LBRACE;
 	case '(' =>
@@ -85,15 +87,15 @@ export fn next(l: *lexer) (token | error) = {
 	case ';' =>
 		yield kind::SEMICOLON;
 	case '+' =>
-		yield kind::PLUS;
+		yield follow(l, '=', kind::PLUS_EQUAL, kind::PLUS);
 	case '-' =>
-		yield kind::MINUS;
+		yield follow(l, '=', kind::MINUS_EQUAL, kind::MINUS);
 	case '/' =>
-		yield kind::SLASH;
+		yield follow(l, '=', kind::SLASH_EQUAL, kind::SLASH);
 	case '%' =>
-		yield kind::PERCENT;
+		yield follow(l, '=', kind::PERCENT_EQUAL, kind::PERCENT);
 	case '*' =>
-		yield kind::STAR;
+		yield follow(l, '=', kind::STAR_EQUAL, kind::STAR);
 	case =>
 		return source::diag { at = pos, msg = "neočekávaný znak" }: error;
 	};

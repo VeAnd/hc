@@ -178,7 +178,20 @@ fn check_assign(
 		report(ctx, pos, "do konstanty nelze přiřadit")?;
 		return;
 	};
-	const value = match (check_expr(ctx, a.value, target._type)?) {
+	const checked: (*expr | void) = match (a.op) {
+	case let op: ast::binop =>
+		// "x op= v" je totéž co "x = x op v"
+		// TODO: s ukazateli vyhodnotit cíl jen jednou
+		const operation = ast::binary {
+			op = op,
+			left = a.target,
+			right = a.value,
+		};
+		yield check_binary(ctx, pos, operation, target._type)?;
+	case void =>
+		yield check_expr(ctx, a.value, target._type)?;
+	};
+	const value = match (checked) {
 	case let x: *expr =>
 		yield x;
 	case void =>

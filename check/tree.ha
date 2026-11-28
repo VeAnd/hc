@@ -16,6 +16,11 @@ export type local = struct {
 	is_const: bool,
 };
 
+export type unary = struct {
+	op: ast::unop,
+	operand: *expr,
+};
+
 export type block = struct {
 	exprs: []*expr,
 };
@@ -66,7 +71,7 @@ export type expr = struct {
 	terminates: bool, // řízení se za tento výraz nedostane
 	value: (u64 | bool | void | binary | block | return_expr | binding
 		| assign | access | call | if_expr | for_loop | break_stmt
-		| continue_stmt),
+		| continue_stmt | unary),
 };
 
 export type func = struct {
@@ -161,7 +166,11 @@ fn check_expr(
 	case let b: ast::binary =>
 		yield if (ast::is_comparison(b.op))
 			check_comparison(ctx, e.pos, b, expected)?
+		else if (ast::is_logical(b.op))
+			check_logical(ctx, e.pos, b, expected)?
 		else check_binary(ctx, e.pos, b, expected)?;
+	case let u: ast::unary =>
+		yield check_unary(ctx, e.pos, u, expected)?;
 	case let c: ast::call =>
 		yield check_call_value(ctx, e.pos, c, expected)?;
 	case =>
@@ -227,6 +236,88 @@ fn check_binary(
 		result = expected,
 		terminates = false,
 		value = binary { op = b.op, left = left, right = right },
+	})?;
+};
+
+// "&&" a "||": oba operandy i výsledek jsou bool.
+fn check_logical(
+	ctx: *context,
+	pos: source::pos,
+	b: ast::binary,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	if (!is_bool(expected)) {
+		report(ctx, pos, "výsledkem logické operace je bool")?;
+		return;
+	};
+	const left = match (check_expr(ctx, b.left, expected)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	const right = match (check_expr(ctx, b.right, expected)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		terminates = false,
+		value = binary { op = b.op, left = left, right = right },
+	})?;
+};
+
+// "!x" pro bool, "-x" pro znaménkový celočíselný typ.
+fn check_unary(
+	ctx: *context,
+	pos: source::pos,
+	u: ast::unary,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	switch (u.op) {
+	case ast::unop::NOT =>
+		if (!is_bool(expected)) {
+			report(ctx, pos, "výsledkem logické operace je bool")?;
+			return;
+		};
+	case ast::unop::NEG =>
+		if (!is_signed(expected)) {
+			report(ctx, pos,
+				"unární minus vyžaduje znaménkový typ")?;
+			return;
+		};
+	};
+
+	let operand: nullable *expr = null;
+	match (u.operand.repr) {
+	case let n: u64 =>
+		// 2147483648 se do int nevejde, ale -2147483648 ano
+		if (u.op == ast::unop::NEG && n == 2147483648) {
+			operand = alloc(expr {
+				pos = u.operand.pos,
+				result = expected,
+				terminates = false,
+				value = n,
+			})?;
+		};
+	case => void;
+	};
+	if (operand == null) {
+		match (check_expr(ctx, u.operand, expected)?) {
+		case let x: *expr =>
+			operand = x;
+		case void =>
+			return;
+		};
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		terminates = false,
+		value = unary { op = u.op, operand = operand as *expr },
 	})?;
 };
 
@@ -298,6 +389,8 @@ fn infer(
 		};
 	case let c: ast::call =>
 		return infer_call(ctx, c);
+	case let u: ast::unary =>
+		return infer(ctx, u.operand);
 	case let b: ast::binary =>
 		if (ast::is_comparison(b.op)) {
 			return typesys::lookup_builtin(&ctx.store,
@@ -346,6 +439,15 @@ fn is_bool(t: *typesys::_type) bool = {
 	match (typesys::dealias(t).repr) {
 	case let b: ast::builtin =>
 		return b == ast::builtin::BOOL;
+	case => void;
+	};
+	return false;
+};
+
+fn is_signed(t: *typesys::_type) bool = {
+	match (typesys::dealias(t).repr) {
+	case let b: ast::builtin =>
+		return b == ast::builtin::INT;
 	case => void;
 	};
 	return false;

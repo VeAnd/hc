@@ -19,11 +19,13 @@ export type kind = enum {
 	TYPE,
 	USE,
 	// interpunkce
+	AND_AND, // &&
 	COLON, // :
 	COMMA, // ,
 	DOUBLE_COLON, // ::
 	EQUAL, // =
 	EQUAL_EQUAL, // ==
+	EXCLAMATION, // !
 	GREATER, // >
 	GREATER_EQUAL, // >=
 	LBRACE, // {
@@ -31,14 +33,20 @@ export type kind = enum {
 	LESS_EQUAL, // <=
 	LPAREN, // (
 	MINUS, // -
+	MINUS_EQUAL, // -=
 	NOT_EQUAL, // !=
+	OR_OR, // ||
 	PERCENT, // %
+	PERCENT_EQUAL, // %=
 	PLUS, // +
+	PLUS_EQUAL, // +=
 	RBRACE, // }
 	RPAREN, // )
 	SEMICOLON, // ;
 	SLASH, // /
+	SLASH_EQUAL, // /=
 	STAR, // *
+	STAR_EQUAL, // *=
 	// ostatní
 	IDENT,
 	NUMBER,

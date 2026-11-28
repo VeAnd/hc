@@ -54,8 +54,6 @@ use strings;
 	for (let want .. expected) {
 		assert(next(&l)!.kind == want);
 	};
-	let bad = init(strings::toutf8("!"), 0);
-	assert(next(&bad) is error);
 };
 
 @test fn loop_keywords() void = {
@@ -66,4 +64,20 @@ use strings;
 	for (let want .. expected) {
 		assert(next(&l)!.kind == want);
 	};
+};
+
+@test fn operators() void = {
+	let l = init(strings::toutf8("! && || += -= *= /= %= // &"), 0);
+	const expected = [
+		kind::EXCLAMATION, kind::AND_AND, kind::OR_OR,
+		kind::PLUS_EQUAL, kind::MINUS_EQUAL, kind::STAR_EQUAL,
+		kind::SLASH_EQUAL, kind::PERCENT_EQUAL, kind::EOF,
+	];
+	for (let want .. expected) {
+		assert(next(&l)!.kind == want);
+	};
+	let a = init(strings::toutf8("&"), 0);
+	assert(next(&a) is error);
+	let b = init(strings::toutf8("|"), 0);
+	assert(next(&b) is error);
 };

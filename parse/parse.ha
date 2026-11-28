@@ -298,10 +298,30 @@ fn named(id: ast::ident) (ast::builtin | ast::name) = {
 	return ast::name { ident = id };
 };
 
-// Priority od nejslabší: "==" "!=", potom "<" "<=" ">" ">=",
-// potom "+" "-" a nakonec "*" "/" "%".
-// Všechny operátory jsou levě asociativní.
+// Priority od nejslabší: "||", "&&", "==" "!=", potom "<" "<=" ">" ">=",
+// potom "+" "-" a "*" "/" "%", nakonec unární "-" a "!".
+// Všechny binární operátory jsou levě asociativní.
 fn expr(p: *parser) (ast::expr | lex::error | nomem) = {
+	let left = conjunction(p)?;
+	for (p.tok.kind == lex::kind::OR_OR) {
+		const pos = advance(p)?.pos;
+		const right = conjunction(p)?;
+		left = combine(ast::binop::LOR, pos, left, right)?;
+	};
+	return left;
+};
+
+fn conjunction(p: *parser) (ast::expr | lex::error | nomem) = {
+	let left = equality(p)?;
+	for (p.tok.kind == lex::kind::AND_AND) {
+		const pos = advance(p)?.pos;
+		const right = equality(p)?;
+		left = combine(ast::binop::LAND, pos, left, right)?;
+	};
+	return left;
+};
+
+fn equality(p: *parser) (ast::expr | lex::error | nomem) = {
 	let left = relation(p)?;
 	for (true) {
 		const op = switch (p.tok.kind) {
@@ -360,7 +380,7 @@ fn additive(p: *parser) (ast::expr | lex::error | nomem) = {
 };
 
 fn term(p: *parser) (ast::expr | lex::error | nomem) = {
-	let left = postfix(p)?;
+	let left = unary(p)?;
 	for (true) {
 		const op = switch (p.tok.kind) {
 		case lex::kind::STAR =>
@@ -373,7 +393,7 @@ fn term(p: *parser) (ast::expr | lex::error | nomem) = {
 			break;
 		};
 		const pos = advance(p)?.pos;
-		const right = postfix(p)?;
+		const right = unary(p)?;
 		left = combine(op, pos, left, right)?;
 	};
 	return left;
@@ -393,7 +413,25 @@ fn combine(
 	};
 };
 
-// Volání váže silněji než binární operátory.
+// Unární operátory váží silněji než binární.
+fn unary(p: *parser) (ast::expr | lex::error | nomem) = {
+	const op = switch (p.tok.kind) {
+	case lex::kind::MINUS =>
+		yield ast::unop::NEG;
+	case lex::kind::EXCLAMATION =>
+		yield ast::unop::NOT;
+	case =>
+		return postfix(p);
+	};
+	const pos = advance(p)?.pos;
+	const operand = alloc(unary(p)?)?;
+	return ast::expr {
+		pos = pos,
+		repr = ast::unary { op = op, operand = operand },
+	};
+};
+
+// Volání váže silněji než unární i binární operátory.
 fn postfix(p: *parser) (ast::expr | lex::error | nomem) = {
 	let result = primary(p)?;
 	for (p.tok.kind == lex::kind::LPAREN) {
@@ -554,7 +592,20 @@ fn statement(p: *parser) (ast::expr | lex::error | nomem) = {
 	case => void;
 	};
 	const left = expr(p)?;
-	if (p.tok.kind != lex::kind::EQUAL) {
+	const op: (void | ast::binop) = switch (p.tok.kind) {
+	case lex::kind::EQUAL =>
+		yield void;
+	case lex::kind::PLUS_EQUAL =>
+		yield ast::binop::ADD;
+	case lex::kind::MINUS_EQUAL =>
+		yield ast::binop::SUB;
+	case lex::kind::STAR_EQUAL =>
+		yield ast::binop::MUL;
+	case lex::kind::SLASH_EQUAL =>
+		yield ast::binop::DIV;
+	case lex::kind::PERCENT_EQUAL =>
+		yield ast::binop::MOD;
+	case =>
 		return left;
 	};
 	const pos = advance(p)?.pos;
@@ -563,7 +614,11 @@ fn statement(p: *parser) (ast::expr | lex::error | nomem) = {
 	const value = alloc(right)?;
 	return ast::expr {
 		pos = pos,
-		repr = ast::assign { target = target, value = value },
+		repr = ast::assign {
+			op = op,
+			target = target,
+			value = value,
+		},
 	};
 };
 

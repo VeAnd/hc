@@ -1,0 +1,82 @@
+#!/bin/sh
+# Přeloží ukázky, spustí je a porovná návratové kódy.
+# Spuštění: sh tests/run.sh
+# Jinou cestu k nástrojům lze zadat proměnnými QBE a CC.
+cd "$(dirname "$0")/.." || exit 1
+
+QBE=${QBE:-qbe}
+CC=${CC:-cc}
+
+hare build -o hc . || exit 1
+
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+
+failed=0
+
+ok() {
+	echo "ok     $1"
+}
+
+fail() {
+	echo "CHYBA  $1: $2"
+	failed=$((failed + 1))
+}
+
+# run jméno kód: program se přeloží a skončí s daným návratovým kódem
+run() {
+	if ! ./hc "tests/$1.hc" >"$tmp/$1.ssa"; then
+		fail "$1" "selhal hc"
+	elif ! "$QBE" -o "$tmp/$1.s" "$tmp/$1.ssa"; then
+		fail "$1" "selhalo qbe"
+	elif ! "$CC" -o "$tmp/$1" tests/wrap.c "$tmp/$1.s"; then
+		fail "$1" "selhalo cc"
+	else
+		"$tmp/$1"
+		status=$?
+		if [ "$status" -eq "$2" ]; then
+			ok "$1"
+		else
+			fail "$1" "návratový kód $status, očekáván $2"
+		fi
+	fi
+}
+
+# reject jméno: hc musí ohlásit chyby a skončit s kódem 1
+reject() {
+	./hc "tests/$1.hc" >/dev/null 2>&1
+	status=$?
+	if [ "$status" -eq 1 ]; then
+		ok "$1"
+	else
+		fail "$1" "hc skončil s kódem $status, očekáván 1"
+	fi
+}
+
+run answer 42
+run answer1 42
+run answer2 42
+run answer3 42
+run answer4 6
+run answer5 42
+run answer10 42
+run call 42
+run fact 120
+run loop 120
+run primes 25
+run logic 21
+
+reject answer6
+reject answer7
+reject answer8
+reject answer9
+reject answer11
+reject answer12
+reject priklad
+reject structs
+
+if [ "$failed" -ne 0 ]; then
+	echo "neprošlo: $failed"
+	exit 1
+fi
+echo "vše prošlo"

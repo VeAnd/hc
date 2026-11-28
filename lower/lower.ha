@@ -104,7 +104,10 @@ fn lower_expr(
 		yield void;
 	case let b: check::binary =>
 		yield if (ast::is_comparison(b.op)) lower_compare(bld, b)?
+			else if (ast::is_logical(b.op)) lower_logical(bld, b)?
 			else lower_binary(bld, e.result, b)?;
+	case let u: check::unary =>
+		yield lower_unary(bld, e.result, u)?;
 	case let c: check::if_expr =>
 		lower_if(bld, c)?;
 		yield void;
@@ -153,6 +156,87 @@ fn lower_binary(
 		op = operation(b.op, is_unsigned(t)),
 		left = left,
 		right = right,
+	})?;
+	return dest;
+};
+
+// "-x" je "0 - x", "!x" je porovnání s nulou.
+fn lower_unary(
+	bld: *builder,
+	t: *typesys::_type,
+	u: check::unary,
+) (ir::temp | error | nomem) = {
+	const value = operand(bld, u.operand)?;
+	const class = class_of(t)?;
+	const dest = new_temp(bld);
+	switch (u.op) {
+	case ast::unop::NEG =>
+		append(bld.insts, ir::binary {
+			dest = dest,
+			class = class,
+			op = ir::op::SUB,
+			left = 0u64,
+			right = value,
+		})?;
+	case ast::unop::NOT =>
+		append(bld.insts, ir::compare {
+			dest = dest,
+			operands = class,
+			rel = ir::relation::EQ,
+			left = value,
+			right = 0u64,
+		})?;
+	};
+	return dest;
+};
+
+// Zkrácené vyhodnocení: pravá strana se počítá, jen když o výsledku
+// nerozhodne levá. Výsledek se do bloku za operací předává přes pomocný
+// slot.
+fn lower_logical(
+	bld: *builder,
+	b: check::binary,
+) (ir::temp | error | nomem) = {
+	const addr = new_temp(bld);
+	append(bld.allocs, ir::alloc_slot {
+		dest = addr,
+		bytes = 4,
+		alignment = 4,
+	})?;
+	const left = operand(bld, b.left)?;
+	append(bld.insts, ir::store {
+		class = ir::class::W,
+		is_byte = false,
+		value = left,
+		addr = addr,
+	})?;
+
+	const right_label = new_label(bld)?;
+	const end_label = new_label(bld)?;
+	const is_or = b.op == ast::binop::LOR;
+	close_block(bld, ir::jnz {
+		cond = left,
+		if_true = if (is_or) end_label else right_label,
+		if_false = if (is_or) right_label else end_label,
+	})?;
+
+	bld.label = right_label;
+	const right = operand(bld, b.right)?;
+	append(bld.insts, ir::store {
+		class = ir::class::W,
+		is_byte = false,
+		value = right,
+		addr = addr,
+	})?;
+	close_block(bld, ir::jmp { target = end_label })?;
+
+	bld.label = end_label;
+	const dest = new_temp(bld);
+	append(bld.insts, ir::load {
+		dest = dest,
+		class = ir::class::W,
+		is_byte = false,
+		addr = addr,
 	})?;
 	return dest;
 };
