@@ -4,9 +4,30 @@ use io;
 use ir;
 
 export fn emit(out: io::handle, p: *ir::program) (void | io::error) = {
+	for (let d &.. p.data) {
+		emit_data(out, d)?;
+	};
 	for (let f &.. p.funcs) {
 		emit_func(out, f)?;
 	};
+};
+
+// např. "data $x = align 4 { w 42 }". Hodnota se vypisuje se znaménkem,
+// bity zůstávají stejné.
+fn emit_data(out: io::handle, d: *ir::data) (void | io::error) = {
+	if (d.exported) {
+		fmt::fprint(out, "export ")?;
+	};
+	const width: str = switch (d.bytes) {
+	case 1 =>
+		yield "b";
+	case 4 =>
+		yield "w";
+	case =>
+		yield "l";
+	};
+	fmt::fprintfln(out, "data ${} = align {} {} {} {} {}",
+		d.symbol, d.bytes, "{", width, d.value: i64, "}")?;
 };
 
 fn emit_func(out: io::handle, f: *ir::func) (void | io::error) = {
@@ -58,6 +79,8 @@ fn emit_jump(out: io::handle, j: ir::jump) (void | io::error) = {
 
 fn emit_inst(out: io::handle, i: ir::inst) (void | io::error) = {
 	match (i) {
+	case let a: ir::symbol_addr =>
+		fmt::fprintfln(out, "\t%t{} =l copy ${}", a.dest.id, a.symbol)?;
 	case let b: ir::binary =>
 		fmt::fprintf(out, "\t%t{} ={} {} ",
 			b.dest.id, letter(b.class), mnemonic(b.op))?;

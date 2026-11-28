@@ -11,7 +11,7 @@ fn compile(src: str) ir::program = {
 	let ctx = check::context { ... };
 	check::unit(&ctx, subs)!;
 	assert(len(ctx.diags) == 0);
-	return program(ctx.funcs)!;
+	return program(ctx.funcs, ctx.globals...)!;
 };
 
 @test fn factorial() void = {

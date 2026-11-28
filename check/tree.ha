@@ -10,10 +10,20 @@ export type binary = struct {
 	right: *expr,
 };
 
-export type local = struct {
+// Proměnná, na kterou odkazuje typovaný strom: lokální, nebo globální.
+export type variable = struct {
 	name: str,
 	_type: *typesys::_type,
 	is_const: bool,
+	is_global: bool,
+};
+
+// Globální proměnná definovaná v tomto modulu.
+export type global = struct {
+	symbol: str,
+	exported: bool,
+	_type: *typesys::_type,
+	value: u64, // počáteční hodnota
 };
 
 export type unary = struct {
@@ -23,7 +33,7 @@ export type unary = struct {
 
 // "&x"
 export type address = struct {
-	target: *local,
+	target: *variable,
 };
 
 // "*p" jako hodnota
@@ -47,18 +57,18 @@ export type return_expr = struct {
 };
 
 export type binding = struct {
-	target: *local,
+	target: *variable,
 	init: *expr,
 };
 
 export type assign = struct {
-	target: *local,
+	target: *variable,
 	value: *expr,
 };
 
-// Čtení lokální proměnné.
+// Čtení proměnné.
 export type access = struct {
-	target: *local,
+	target: *variable,
 };
 
 export type call = struct {
@@ -95,7 +105,7 @@ export type func = struct {
 	symbol: str,
 	exported: bool,
 	_type: *typesys::_type,
-	params: []*local, // v pořadí deklarace
+	params: []*variable, // v pořadí deklarace
 	body: nullable *expr, // null: jen prototyp nebo chyba v těle
 };
 
@@ -125,7 +135,7 @@ fn check_func(
 	defer delete(ctx.scope[mark..]);
 
 	const prototype = f.prototype.repr as ast::func_type;
-	let params: []*local = [];
+	let params: []*variable = [];
 	for (let i = 0z; i < len(prototype.params); i += 1) {
 		const p = &prototype.params[i];
 		const t = signature.params[i];
@@ -134,10 +144,11 @@ fn check_func(
 			report(ctx, p.pos,
 				"zatím jen parametry typu int, size, bool a ukazatele")?;
 		};
-		const target = alloc(local {
+		const target = alloc(variable {
 			name = p.name,
 			_type = t,
 			is_const = false,
+			is_global = false,
 		})?;
 		append(params, target)?;
 		append(ctx.scope, target)?;
@@ -249,16 +260,15 @@ fn check_binary(
 	})?;
 };
 
-// Dělení konstantní nulou.
-// TODO: po zavedení eval/ hlídat i složené konstantní výrazy
+// Dělení konstantní nulou, i když vznikne až výpočtem.
 fn is_zero_division(op: ast::binop, right: *expr) bool = {
 	if (op != ast::binop::DIV && op != ast::binop::MOD) {
 		return false;
 	};
-	return match (right.value) {
+	return match (constant_value(right)) {
 	case let n: u64 =>
 		yield n == 0;
-	case =>
+	case void =>
 		yield false;
 	};
 };
@@ -349,24 +359,24 @@ fn check_unary(
 	})?;
 };
 
-// "&x": adresa lokální proměnné nebo parametru.
+// "&x": adresa proměnné nebo parametru.
 fn check_address(
 	ctx: *context,
 	pos: source::pos,
 	e: *ast::expr,
 	expected: *typesys::_type,
 ) (*expr | void | nomem) = {
-	let found: nullable *local = null;
+	let found: nullable *variable = null;
 	match (e.repr) {
 	case let n: ast::name =>
-		found = find_local(ctx, n.ident);
+		found = find_variable(ctx, n.ident)?;
 	case => void;
 	};
 	const target = match (found) {
-	case let l: *local =>
+	case let l: *variable =>
 		yield l;
 	case null =>
-		report(ctx, pos, "adresu lze vzít jen od lokální proměnné")?;
+		report(ctx, pos, "adresu lze vzít jen od proměnné")?;
 		return;
 	};
 	// bez typů "const" by šla konstanta přes ukazatel změnit
@@ -517,11 +527,11 @@ fn infer(
 	case bool =>
 		return typesys::lookup_builtin(&ctx.store, ast::builtin::BOOL)?;
 	case let n: ast::name =>
-		match (find_local(ctx, n.ident)) {
-		case let l: *local =>
-			return l._type;
+		match (find_variable(ctx, n.ident)?) {
+		case let v: *variable =>
+			return v._type;
 		case null =>
-			return;
+			return infer_constant(ctx, n.ident);
 		};
 	case let c: ast::call =>
 		return infer_call(ctx, c);
@@ -561,9 +571,9 @@ fn infer_address(
 ) (*typesys::_type | void | nomem) = {
 	match (e.repr) {
 	case let n: ast::name =>
-		match (find_local(ctx, n.ident)) {
-		case let l: *local =>
-			return typesys::lookup_pointer(&ctx.store, l._type)?;
+		match (find_variable(ctx, n.ident)?) {
+		case let v: *variable =>
+			return typesys::lookup_pointer(&ctx.store, v._type)?;
 		case null =>
 			return;
 		};

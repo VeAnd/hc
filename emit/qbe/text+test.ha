@@ -59,7 +59,7 @@ fn check_text(blocks: []ir::block, expected: str) void = {
 		result = ir::class::W,
 		blocks = blocks,
 	}];
-	let p = ir::program { funcs = funcs[..] };
+	let p = ir::program { data = [], funcs = funcs[..] };
 
 	let out = memio::dynamic();
 	defer io::close(&out)!;
@@ -98,4 +98,32 @@ fn check_text(blocks: []ir::block, expected: str) void = {
 	];
 	check_text(blocks[..],
 		"export function w $answer() {\n@start\n\t%t0 =w cslew 1, 2\n\tjnz %t0, @b1, @b2\n@b1\n\tjmp @b2\n@b2\n\tret 1\n}\n");
+};
+
+@test fn global_data() void = {
+	let data = [
+		ir::data { symbol = "n", exported = true, bytes = 4, value = 42 },
+		ir::data { symbol = "b", exported = false, bytes = 1, value = 1 },
+	];
+	let p = ir::program { data = data[..], funcs = [] };
+
+	let out = memio::dynamic();
+	defer io::close(&out)!;
+	emit(&out, &p)!;
+	assert(memio::string(&out)!
+		== "export data $n = align 4 { w 42 }\ndata $b = align 1 { b 1 }\n");
+};
+
+@test fn symbol_address() void = {
+	let insts: [_]ir::inst = [ir::symbol_addr {
+		dest = ir::temp { id = 0 },
+		symbol = "n",
+	}];
+	let blocks = [ir::block {
+		label = "start",
+		insts = insts[..],
+		jump = ir::ret { value = 0u64 },
+	}];
+	check_text(blocks[..],
+		"export function w $answer() {\n@start\n\t%t0 =l copy $n\n\tret 0\n}\n");
 };

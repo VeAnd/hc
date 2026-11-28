@@ -55,7 +55,7 @@ export fn main() void = {
 	};
 
 	// Na standardní výstup jde jen QBE IL.
-	match (lower::program(ctx.funcs)) {
+	match (lower::program(ctx.funcs, ctx.globals...)) {
 	case let p: ir::program =>
 		qbe::emit(os::stdout, &p)!;
 	case let err: lower::error =>

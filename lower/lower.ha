@@ -9,7 +9,7 @@ export type error = !str;
 
 // Kde na zásobníku leží lokální proměnná.
 type slot = struct {
-	target: *check::local,
+	target: *check::variable,
 	addr: ir::temp,
 };
 
@@ -26,8 +26,19 @@ type builder = struct {
 	continue_label: str,
 };
 
-export fn program(funcs: []check::func) (ir::program | error | nomem) = {
-	let result = ir::program { funcs = [] };
+export fn program(
+	funcs: []check::func,
+	globals: check::global...
+) (ir::program | error | nomem) = {
+	let result = ir::program { data = [], funcs = [] };
+	for (let g .. globals) {
+		append(result.data, ir::data {
+			symbol = g.symbol,
+			exported = g.exported,
+			bytes = g._type.layout.bytes,
+			value = g.value,
+		})?;
+	};
 	for (let f &.. funcs) {
 		const body = match (f.body) {
 		case let e: *check::expr =>
@@ -70,7 +81,7 @@ export fn program(funcs: []check::func) (ir::program | error | nomem) = {
 // přiřazovat.
 fn lower_params(
 	bld: *builder,
-	targets: []*check::local,
+	targets: []*check::variable,
 ) ([]ir::param | error | nomem) = {
 	let params: []ir::param = [];
 	for (let target .. targets) {
@@ -123,8 +134,7 @@ fn lower_expr(
 	case let a: check::access =>
 		yield lower_access(bld, a)?;
 	case let a: check::address =>
-		// slot proměnné je přímo její adresa
-		yield slot_of(bld, a.target)?;
+		yield address_of(bld, a.target)?;
 	case let d: check::deref =>
 		yield lower_deref(bld, e.result, d)?;
 	case let a: check::indirect_assign =>
@@ -256,7 +266,7 @@ fn lower_access(
 	bld: *builder,
 	a: check::access,
 ) (ir::temp | error | nomem) = {
-	const addr = slot_of(bld, a.target)?;
+	const addr = address_of(bld, a.target)?;
 	return load_value(bld, a.target._type, addr);
 };
 
@@ -356,7 +366,7 @@ fn lower_binding(
 // Vyhradí proměnné místo na zásobníku a vrátí jeho adresu.
 fn add_slot(
 	bld: *builder,
-	target: *check::local,
+	target: *check::variable,
 ) (ir::temp | nomem) = {
 	const addr = new_temp(bld);
 	const shape = target._type.layout;
@@ -401,11 +411,11 @@ fn lower_call(
 
 fn lower_store(
 	bld: *builder,
-	target: *check::local,
+	target: *check::variable,
 	e: *check::expr,
 ) (void | error | nomem) = {
 	const value = operand(bld, e)?;
-	const addr = slot_of(bld, target)?;
+	const addr = address_of(bld, target)?;
 	store_value(bld, target._type, value, addr)?;
 };
 
@@ -571,9 +581,25 @@ fn new_temp(bld: *builder) ir::temp = {
 	return t;
 };
 
+// Adresa proměnné: slot na zásobníku, nebo globální symbol.
+fn address_of(
+	bld: *builder,
+	target: *check::variable,
+) (ir::temp | error | nomem) = {
+	if (!target.is_global) {
+		return slot_of(bld, target)?;
+	};
+	const dest = new_temp(bld);
+	append(bld.insts, ir::symbol_addr {
+		dest = dest,
+		symbol = target.name, // TODO: mangling jmen s "::"
+	})?;
+	return dest;
+};
+
 fn slot_of(
 	bld: *builder,
-	target: *check::local,
+	target: *check::variable,
 ) (ir::temp | error) = {
 	for (let s .. bld.slots) {
 		if (s.target == target) {

@@ -14,7 +14,9 @@ export type object = struct {
 	decl: *ast::decl,
 	sub: *ast::subunit, // kvůli importům: platí jen pro daný soubor
 	status: status,
-	_type: *typesys::_type, // u hodnot zatím neplatný typ
+	_type: *typesys::_type, // neplatný, dokud není vyhodnocený
+	global_var: nullable *variable, // jen u globálních "let" a "const"
+	constant: (u64 | void), // hodnota "def"
 };
 
 export type context = struct {
@@ -22,7 +24,8 @@ export type context = struct {
 	diags: []source::diag,
 	store: typesys::store,
 	funcs: []func, // typovaný strom
-	scope: []*local, // viditelné lokální proměnné, vnitřní na konci
+	globals: []global, // globální proměnné s počáteční hodnotou
+	scope: []*variable, // viditelné lokální proměnné, vnitřní na konci
 	loop: nullable *loop_state, // nejvnitřnější smyčka, v níž jsme
 };
 
@@ -63,6 +66,8 @@ fn collect(ctx: *context, sub: *ast::subunit) (void | nomem) = {
 				sub = sub,
 				status = status::PENDING,
 				_type = t,
+				global_var = null,
+				constant = void,
 			})?;
 			append(ctx.objects, obj)?;
 		case *object =>
@@ -107,29 +112,15 @@ fn resolve(ctx: *context, obj: *object) (void | nomem) = {
 
 	match (obj.decl.decl) {
 	case let c: ast::decl_const =>
-		opt_type(ctx, c._type)?;
-		walk_expr(ctx, c.init)?;
+		resolve_constant(ctx, obj, c)?;
 	case let g: ast::decl_global =>
-		opt_type(ctx, g._type)?;
-		match (g.init) {
-		case let e: *ast::expr =>
-			walk_expr(ctx, e)?;
-		case null => void;
-		};
+		resolve_global(ctx, obj, g)?;
 	case let t: ast::decl_type =>
 		const underlying = walk_type(ctx, t._type, false)?;
 		typesys::complete_alias(obj._type, underlying);
 	case let f: ast::decl_func =>
 		// jen signatura, tělo až ve 3. průchodu
 		obj._type = walk_type(ctx, f.prototype, false)?;
-	};
-};
-
-fn opt_type(ctx: *context, t: nullable *ast::_type) (void | nomem) = {
-	match (t) {
-	case let t: *ast::_type =>
-		walk_type(ctx, t, false)?;
-	case null => void;
 	};
 };
 

@@ -117,10 +117,11 @@ fn check_binding(
 	// inicializátor ještě novou proměnnou nevidí
 	const init = check_initializer(ctx, pos, b.init, t)?;
 	// proměnná vzniká i po chybě, ať nepřibývají další hlášení
-	const target = alloc(local {
+	const target = alloc(variable {
 		name = b.name,
 		_type = t,
 		is_const = b.is_const,
+		is_global = false,
 	})?;
 	append(ctx.scope, target)?;
 
@@ -161,10 +162,10 @@ fn check_assign(
 	pos: source::pos,
 	a: ast::assign,
 ) (*expr | void | nomem) = {
-	let found: nullable *local = null;
+	let found: nullable *variable = null;
 	match (a.target.repr) {
 	case let n: ast::name =>
-		found = find_local(ctx, n.ident);
+		found = find_variable(ctx, n.ident)?;
 	case let u: ast::unary =>
 		if (u.op == ast::unop::DEREF) {
 			return check_indirect_assign(ctx, pos, a, u.operand);
@@ -172,11 +173,11 @@ fn check_assign(
 	case => void;
 	};
 	const target = match (found) {
-	case let l: *local =>
+	case let l: *variable =>
 		yield l;
 	case null =>
 		report(ctx, pos,
-			"přiřadit lze jen do lokální proměnné nebo přes ukazatel")?;
+			"přiřadit lze jen do proměnné nebo přes ukazatel")?;
 		return;
 	};
 	if (target.is_const) {
@@ -475,12 +476,11 @@ fn check_access(
 	id: ast::ident,
 	expected: *typesys::_type,
 ) (*expr | void | nomem) = {
-	const target = match (find_local(ctx, id)) {
-	case let l: *local =>
-		yield l;
+	const target = match (find_variable(ctx, id)?) {
+	case let v: *variable =>
+		yield v;
 	case null =>
-		report(ctx, pos, "neznámá lokální proměnná")?;
-		return;
+		return check_def_access(ctx, pos, id, expected);
 	};
 	if (typesys::dealias(target._type).repr is typesys::invalid) {
 		return;
@@ -584,7 +584,7 @@ fn check_call(
 };
 
 // Hledá od nejvnitřnější deklarace, takže funguje zastínění.
-fn find_local(ctx: *context, id: ast::ident) nullable *local = {
+fn find_local(ctx: *context, id: ast::ident) nullable *variable = {
 	if (len(id) != 1) {
 		return null;
 	};

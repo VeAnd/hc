@@ -67,6 +67,7 @@ run primes 25
 run logic 21
 run swap 42
 run pointers 42
+run globals 42
 
 reject answer6
 reject answer7
@@ -74,6 +75,7 @@ reject answer8
 reject answer9
 reject answer11
 reject answer12
+reject division
 reject priklad
 reject structs
 

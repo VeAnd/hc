@@ -1,4 +1,4 @@
-// Mezikód. Zatím jen to, co potřebuje "export fn answer() int = 42;".
+// Mezikód, blízký QBE.
 
 // Třídy hodnot podle QBE.
 export type class = enum {
@@ -92,7 +92,14 @@ export type compare = struct {
 	right: (u64 | temp),
 };
 
-export type inst = (binary | alloc_slot | load | store | call | compare);
+// dest = adresa globálního symbolu
+export type symbol_addr = struct {
+	dest: temp,
+	symbol: str,
+};
+
+export type inst = (binary | alloc_slot | load | store | call | compare
+	| symbol_addr);
 
 // Návrat z funkce, void znamená bez hodnoty.
 export type ret = struct {
@@ -133,6 +140,15 @@ export type func = struct {
 	blocks: []block,
 };
 
+// Globální proměnná s počáteční hodnotou.
+export type data = struct {
+	symbol: str,
+	exported: bool,
+	bytes: size, // 1, 4 nebo 8, zároveň zarovnání
+	value: u64,
+};
+
 export type program = struct {
+	data: []data,
 	funcs: []func,
 };
