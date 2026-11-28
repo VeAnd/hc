@@ -22,6 +22,8 @@ type builder = struct {
 	labels: uint, // počet vytvořených jmen bloků
 	temps: uint, // počet použitých dočasných hodnot
 	slots: []slot,
+	break_label: str, // cíle skoků v nejvnitřnější smyčce
+	continue_label: str,
 };
 
 export fn program(funcs: []check::func) (ir::program | error | nomem) = {
@@ -44,6 +46,8 @@ export fn program(funcs: []check::func) (ir::program | error | nomem) = {
 			labels = 0,
 			temps = 0,
 			slots = [],
+			break_label = "",
+			continue_label = "",
 		};
 		const params = lower_params(&bld, f.params)?;
 		const value = lower_expr(&bld, body)?;
@@ -103,6 +107,15 @@ fn lower_expr(
 			else lower_binary(bld, e.result, b)?;
 	case let c: check::if_expr =>
 		lower_if(bld, c)?;
+		yield void;
+	case let l: check::for_loop =>
+		lower_for(bld, l)?;
+		yield void;
+	case check::break_stmt =>
+		close_block(bld, ir::jmp { target = bld.break_label })?;
+		yield void;
+	case check::continue_stmt =>
+		close_block(bld, ir::jmp { target = bld.continue_label })?;
 		yield void;
 	case let a: check::access =>
 		yield lower_access(bld, a)?;
@@ -302,6 +315,62 @@ fn lower_branch(
 	if (!body.terminates) {
 		close_block(bld, ir::jmp { target = join_label })?;
 	};
+};
+
+// Bloky: podmínka, tělo, případný krok a pokračování za smyčkou.
+// Do bloku za nekonečnou smyčkou nic nevede a zůstane neuzavřený.
+fn lower_for(
+	bld: *builder,
+	l: check::for_loop,
+) (void | error | nomem) = {
+	match (l.init) {
+	case let e: *check::expr =>
+		lower_expr(bld, e)?;
+	case null => void;
+	};
+	const cond_label = new_label(bld)?;
+	const body_label = new_label(bld)?;
+	const end_label = new_label(bld)?;
+	// "continue" skáče na krok, bez kroku rovnou na podmínku
+	let next_label = cond_label;
+	if (l.after != null) {
+		next_label = new_label(bld)?;
+	};
+	close_block(bld, ir::jmp { target = cond_label })?;
+
+	bld.label = cond_label;
+	// u "for (true)" nesmí vzniknout skok za smyčku
+	let always = false;
+	match (l.cond.value) {
+	case let v: bool =>
+		always = v;
+	case => void;
+	};
+	if (always) {
+		close_block(bld, ir::jmp { target = body_label })?;
+	} else {
+		const cond = operand(bld, l.cond)?;
+		close_block(bld, ir::jnz {
+			cond = cond,
+			if_true = body_label,
+			if_false = end_label,
+		})?;
+	};
+
+	const outer_break = bld.break_label;
+	const outer_continue = bld.continue_label;
+	bld.break_label = end_label;
+	bld.continue_label = next_label;
+	lower_branch(bld, body_label, l.body, next_label)?;
+	bld.break_label = outer_break;
+	bld.continue_label = outer_continue;
+
+	match (l.after) {
+	case let e: *check::expr =>
+		lower_branch(bld, next_label, e, cond_label)?;
+	case null => void;
+	};
+	bld.label = end_label;
 };
 
 // Ukončí rozpracovaný blok skokem.

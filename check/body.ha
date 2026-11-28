@@ -5,6 +5,11 @@ use source;
 use strings;
 use typesys;
 
+// Co o smyčce zjistíme při kontrole jejího těla.
+export type loop_state = struct {
+	has_break: bool,
+};
+
 fn check_body(
 	ctx: *context,
 	e: *ast::expr,
@@ -85,6 +90,12 @@ fn check_stmt(
 		yield check_block(ctx, e.pos, b, result)?;
 	case let c: ast::if_expr =>
 		yield check_if(ctx, e.pos, c, result)?;
+	case let l: ast::for_loop =>
+		yield check_for(ctx, e.pos, l, result)?;
+	case ast::break_stmt =>
+		yield check_loop_exit(ctx, e.pos, true)?;
+	case ast::continue_stmt =>
+		yield check_loop_exit(ctx, e.pos, false)?;
 	case let c: ast::call =>
 		// výsledek volání se smí zahodit
 		yield check_call(ctx, e.pos, c)?;
@@ -219,18 +230,8 @@ fn check_if(
 	c: ast::if_expr,
 	result: *typesys::_type,
 ) (*expr | void | nomem) = {
-	// podmínka smí mít i alias typu bool
-	let cond_type = typesys::lookup_builtin(&ctx.store,
-		ast::builtin::BOOL)?;
-	match (infer(ctx, c.cond)?) {
-	case let t: *typesys::_type =>
-		if (is_bool(t)) {
-			cond_type = t;
-		};
-	case void => void;
-	};
 	// zkontrolovat všechny části, aby se ohlásily všechny chyby
-	const cond = check_expr(ctx, c.cond, cond_type)?;
+	const cond = check_condition(ctx, c.cond)?;
 	const then = check_stmt(ctx, c.then, result)?;
 	let otherwise: nullable *expr = null;
 	let failed = false;
@@ -277,6 +278,136 @@ fn check_if(
 			otherwise = otherwise,
 		},
 	})?;
+};
+
+// Podmínka musí být bool, smí to být i jeho alias.
+fn check_condition(
+	ctx: *context,
+	e: *ast::expr,
+) (*expr | void | nomem) = {
+	let t = typesys::lookup_builtin(&ctx.store, ast::builtin::BOOL)?;
+	match (infer(ctx, e)?) {
+	case let hint: *typesys::_type =>
+		if (is_bool(hint)) {
+			t = hint;
+		};
+	case void => void;
+	};
+	return check_expr(ctx, e, t);
+};
+
+// Proměnná z první části "for" platí jen uvnitř smyčky.
+fn check_for(
+	ctx: *context,
+	pos: source::pos,
+	l: ast::for_loop,
+	result: *typesys::_type,
+) (*expr | void | nomem) = {
+	const mark = len(ctx.scope);
+	defer delete(ctx.scope[mark..]);
+
+	let failed = false;
+	let init: nullable *expr = null;
+	match (l.init) {
+	case let e: *ast::expr =>
+		match (check_stmt(ctx, e, result)?) {
+		case let x: *expr =>
+			init = x;
+		case void =>
+			failed = true;
+		};
+	case null => void;
+	};
+
+	// "break" a "continue" patří jen do těla, ne do podmínky a kroku
+	const outer = ctx.loop;
+	ctx.loop = null;
+	const cond = check_condition(ctx, l.cond)?;
+	let after: nullable *expr = null;
+	match (l.after) {
+	case let e: *ast::expr =>
+		match (check_stmt(ctx, e, result)?) {
+		case let x: *expr =>
+			if (x.terminates) {
+				report(ctx, e.pos,
+					"krok smyčky nesmí ukončit řízení")?;
+				failed = true;
+			};
+			after = x;
+		case void =>
+			failed = true;
+		};
+	case null => void;
+	};
+
+	let state = loop_state { has_break = false };
+	ctx.loop = &state;
+	const body = check_stmt(ctx, l.body, result)?;
+	ctx.loop = outer;
+
+	const checked_cond = match (cond) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	const checked_body = match (body) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	if (failed) {
+		return;
+	};
+	// za smyčku "for (true)" bez "break" se řízení nedostane
+	let forever = false;
+	match (checked_cond.value) {
+	case let v: bool =>
+		forever = v && !state.has_break;
+	case => void;
+	};
+	const t = void_type(ctx)?;
+	return alloc(expr {
+		pos = pos,
+		result = t,
+		terminates = forever,
+		value = for_loop {
+			init = init,
+			cond = checked_cond,
+			after = after,
+			body = checked_body,
+		},
+	})?;
+};
+
+// "break" a "continue"
+fn check_loop_exit(
+	ctx: *context,
+	pos: source::pos,
+	is_break: bool,
+) (*expr | void | nomem) = {
+	const state = match (ctx.loop) {
+	case let s: *loop_state =>
+		yield s;
+	case null =>
+		const msg: str = if (is_break) "'break' mimo tělo smyčky"
+			else "'continue' mimo tělo smyčky";
+		report(ctx, pos, msg)?;
+		return;
+	};
+	const t = void_type(ctx)?;
+	let result = alloc(expr {
+		pos = pos,
+		result = t,
+		terminates = true,
+		value = continue_stmt,
+	})?;
+	if (is_break) {
+		state.has_break = true;
+		result.value = break_stmt;
+	};
+	return result;
 };
 
 fn check_access(

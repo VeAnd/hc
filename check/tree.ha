@@ -50,12 +50,23 @@ export type if_expr = struct {
 	otherwise: nullable *expr,
 };
 
+export type for_loop = struct {
+	init: nullable *expr,
+	cond: *expr,
+	after: nullable *expr,
+	body: *expr,
+};
+
+export type break_stmt = void;
+export type continue_stmt = void;
+
 export type expr = struct {
 	pos: source::pos,
 	result: *typesys::_type,
 	terminates: bool, // řízení se za tento výraz nedostane
 	value: (u64 | bool | void | binary | block | return_expr | binding
-		| assign | access | call | if_expr),
+		| assign | access | call | if_expr | for_loop | break_stmt
+		| continue_stmt),
 };
 
 export type func = struct {

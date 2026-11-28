@@ -23,6 +23,7 @@ export type context = struct {
 	store: typesys::store,
 	funcs: []func, // typovaný strom
 	scope: []*local, // viditelné lokální proměnné, vnitřní na konci
+	loop: nullable *loop_state, // nejvnitřnější smyčka, v níž jsme
 };
 
 // Zkontroluje jeden modul, tj. všechny jeho subunits dohromady.

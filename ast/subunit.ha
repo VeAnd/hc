@@ -1,6 +1,7 @@
 use source;
 
-export type ident = []str; // asi rozdeli řetězec pomocí ::
+// Části jména oddělené "::", např. a::b je ["a", "b"].
+export type ident = []str;
 
 export type import_alias = str;
 export type import_members = []str;
@@ -121,10 +122,21 @@ export type if_expr = struct {
 	otherwise: nullable *expr,
 };
 
+export type for_loop = struct {
+	init: nullable *expr, // vazba před první iterací
+	cond: *expr,
+	after: nullable *expr, // krok na konci každé iterace
+	body: *expr,
+};
+
+export type break_stmt = void;
+export type continue_stmt = void;
+
 export type expr = struct {
 	pos: source::pos, // u operátoru jeho pozice
 	repr: (u64 | bool | name | void_literal | binary | block | return_expr
-		| binding | assign | call | if_expr),
+		| binding | assign | call | if_expr | for_loop | break_stmt
+		| continue_stmt),
 };
 
 export type decl_const = struct {

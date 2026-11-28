@@ -57,3 +57,13 @@ use strings;
 	let bad = init(strings::toutf8("!"), 0);
 	assert(next(&bad) is error);
 };
+
+@test fn loop_keywords() void = {
+	let l = init(strings::toutf8("for break continue"), 0);
+	const expected = [
+		kind::FOR, kind::BREAK, kind::CONTINUE, kind::EOF,
+	];
+	for (let want .. expected) {
+		assert(next(&l)!.kind == want);
+	};
+};

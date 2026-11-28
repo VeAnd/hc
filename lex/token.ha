@@ -2,12 +2,15 @@ use source;
 
 export type kind = enum {
 	// klíčová slova
+	BREAK,
 	CONST,
+	CONTINUE,
 	DEF,
 	ELSE,
 	EXPORT,
 	FALSE,
 	FN,
+	FOR,
 	IF,
 	LET,
 	RETURN,

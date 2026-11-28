@@ -422,7 +422,7 @@ fn arguments(p: *parser) ([]*ast::expr | lex::error | nomem) = {
 	return args;
 };
 
-// Číslo, true, false, void, jméno, if, blok nebo výraz v závorkách.
+// Číslo, true, false, void, jméno, if, for, blok nebo výraz v závorkách.
 fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	if (p.tok.kind == lex::kind::LBRACE) {
@@ -430,6 +430,9 @@ fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	};
 	if (p.tok.kind == lex::kind::IF) {
 		return conditional(p);
+	};
+	if (p.tok.kind == lex::kind::FOR) {
+		return loop_expr(p);
 	};
 	if (p.tok.kind == lex::kind::TRUE
 			|| p.tok.kind == lex::kind::FALSE) {
@@ -500,7 +503,35 @@ fn conditional(p: *parser) (ast::expr | lex::error | nomem) = {
 	};
 };
 
-// Větev je příkaz, ale ne deklarace.
+// "for ([vazba;] podmínka[; krok]) tělo"
+fn loop_expr(p: *parser) (ast::expr | lex::error | nomem) = {
+	const pos = p.tok.pos;
+	want(p, lex::kind::FOR, "očekáváno 'for'")?;
+	want(p, lex::kind::LPAREN, "očekávána '('")?;
+	let init: nullable *ast::expr = null;
+	if (p.tok.kind == lex::kind::LET || p.tok.kind == lex::kind::CONST) {
+		init = alloc(local_binding(p)?)?;
+		want(p, lex::kind::SEMICOLON, "očekáván středník")?;
+	};
+	const cond = alloc(expr(p)?)?;
+	let after: nullable *ast::expr = null;
+	if (accept(p, lex::kind::SEMICOLON)?) {
+		after = alloc(branch(p)?)?;
+	};
+	want(p, lex::kind::RPAREN, "očekávána ')'")?;
+	const body = alloc(branch(p)?)?;
+	return ast::expr {
+		pos = pos,
+		repr = ast::for_loop {
+			init = init,
+			cond = cond,
+			after = after,
+			body = body,
+		},
+	};
+};
+
+// Větev "if" nebo část "for": příkaz, ale ne deklarace.
 fn branch(p: *parser) (ast::expr | lex::error | nomem) = {
 	if (p.tok.kind == lex::kind::LET || p.tok.kind == lex::kind::CONST) {
 		return fail(p, "deklarace musí být uvnitř bloku");
@@ -514,6 +545,12 @@ fn statement(p: *parser) (ast::expr | lex::error | nomem) = {
 		return local_binding(p);
 	case lex::kind::RETURN =>
 		return return_stmt(p);
+	case lex::kind::BREAK =>
+		const pos = advance(p)?.pos;
+		return ast::expr { pos = pos, repr = ast::break_stmt };
+	case lex::kind::CONTINUE =>
+		const pos = advance(p)?.pos;
+		return ast::expr { pos = pos, repr = ast::continue_stmt };
 	case => void;
 	};
 	const left = expr(p)?;
@@ -554,7 +591,8 @@ fn return_stmt(p: *parser) (ast::expr | lex::error | nomem) = {
 	want(p, lex::kind::RETURN, "očekáváno 'return'")?;
 	let value: nullable *ast::expr = null;
 	if (p.tok.kind != lex::kind::SEMICOLON
-			&& p.tok.kind != lex::kind::ELSE) {
+			&& p.tok.kind != lex::kind::ELSE
+			&& p.tok.kind != lex::kind::RPAREN) {
 		value = alloc(expr(p)?)?;
 	};
 	return ast::expr {

@@ -169,8 +169,12 @@ fn text(l: *lexer, start: size) str =
 
 fn keyword(word: str) kind = {
 	return switch (word) {
+	case "break" =>
+		yield kind::BREAK;
 	case "const" =>
 		yield kind::CONST;
+	case "continue" =>
+		yield kind::CONTINUE;
 	case "def" =>
 		yield kind::DEF;
 	case "else" =>
@@ -181,6 +185,8 @@ fn keyword(word: str) kind = {
 		yield kind::FALSE;
 	case "fn" =>
 		yield kind::FN;
+	case "for" =>
+		yield kind::FOR;
 	case "if" =>
 		yield kind::IF;
 	case "let" =>
