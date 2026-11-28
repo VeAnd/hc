@@ -149,9 +149,9 @@ fn check_initializer(
 	if (typesys::dealias(t).repr is typesys::invalid) {
 		return;
 	};
-	if (!is_scalar(t)) {
+	if (!is_storable(t)) {
 		report(ctx, pos,
-			"zatím jen celočíselné proměnné, bool a ukazatele")?;
+			"zatím jen proměnné z čísel, bool, ukazatelů a struktur")?;
 		return;
 	};
 	return check_expr(ctx, init, t);
@@ -170,6 +170,8 @@ fn check_assign(
 		if (u.op == ast::unop::DEREF) {
 			return check_indirect_assign(ctx, pos, a, u.operand);
 		};
+	case let m: ast::member =>
+		return check_field_assign(ctx, pos, a, m);
 	case => void;
 	};
 	const target = match (found) {
@@ -177,7 +179,7 @@ fn check_assign(
 		yield l;
 	case null =>
 		report(ctx, pos,
-			"přiřadit lze jen do proměnné nebo přes ukazatel")?;
+			"přiřadit lze jen do proměnné, pole nebo přes ukazatel")?;
 		return;
 	};
 	if (target.is_const) {
@@ -225,6 +227,36 @@ fn check_indirect_assign(
 	case void =>
 		return;
 	};
+	return check_store(ctx, pos, a, addr);
+};
+
+// "a.x = v" a "a.x op= v"
+fn check_field_assign(
+	ctx: *context,
+	pos: source::pos,
+	a: ast::assign,
+	m: ast::member,
+) (*expr | void | nomem) = {
+	const location = match (field_place(ctx, a.target.pos, m)?) {
+	case let l: place =>
+		yield l;
+	case void =>
+		return;
+	};
+	if (location.is_const) {
+		report(ctx, pos, "do konstanty nelze přiřadit")?;
+		return;
+	};
+	return check_store(ctx, pos, a, location.addr);
+};
+
+// Přiřazení na adresu addr.
+fn check_store(
+	ctx: *context,
+	pos: source::pos,
+	a: ast::assign,
+	addr: *expr,
+) (*expr | void | nomem) = {
 	const referent = referent_of(addr.result) as *typesys::_type;
 	if (a.op is ast::binop && !is_integer(referent)) {
 		report(ctx, pos, "aritmetika vyžaduje celočíselný typ")?;

@@ -120,6 +120,25 @@ export type cast = struct {
 	_type: *_type,
 };
 
+// "object.name"
+export type member = struct {
+	object: *expr,
+	name: str,
+};
+
+// Hodnota jednoho pole v literálu struktury.
+export type field_value = struct {
+	pos: source::pos,
+	name: str,
+	value: *expr,
+};
+
+// "point { x = 1, y = 2 }", pole v pořadí zápisu
+export type struct_literal = struct {
+	_type: *_type, // pojmenovaný typ struktury
+	fields: []field_value,
+};
+
 export type block = struct {
 	exprs: []*expr,
 };
@@ -169,7 +188,7 @@ export type expr = struct {
 	pos: source::pos, // u operátoru jeho pozice
 	repr: (u64 | bool | name | void_literal | binary | block | return_expr
 		| binding | assign | call | if_expr | for_loop | break_stmt
-		| continue_stmt | unary | cast),
+		| continue_stmt | unary | cast | member | struct_literal),
 };
 
 export type decl_const = struct {

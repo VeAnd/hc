@@ -23,6 +23,7 @@ export type kind = enum {
 	AND_AND, // &&
 	COLON, // :
 	COMMA, // ,
+	DOT, // .
 	DOUBLE_COLON, // ::
 	EQUAL, // =
 	EQUAL_EQUAL, // ==

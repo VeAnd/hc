@@ -90,3 +90,14 @@ use strings;
 		assert(next(&l)!.kind == want);
 	};
 };
+
+@test fn dot() void = {
+	let l = init(strings::toutf8("a.b . 1"), 0);
+	const expected = [
+		kind::IDENT, kind::DOT, kind::IDENT, kind::DOT, kind::NUMBER,
+		kind::EOF,
+	];
+	for (let want .. expected) {
+		assert(next(&l)!.kind == want);
+	};
+};

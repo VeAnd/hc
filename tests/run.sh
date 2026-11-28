@@ -68,6 +68,7 @@ run swap 42
 run pointers 42
 run globals 42
 run integers 42
+run points 42
 
 reject answer6
 reject answer7

@@ -27,7 +27,7 @@
 	assert(error_count("fn f(p: *size) int = *p;") == 1);
 	assert(error_count("fn f() int = *x;") == 1);
 	assert(error_count(
-		"type s = struct { x: int }; fn f(p: *s, q: *s) void = { *p = *q; };") == 1);
+		"type s = struct { x: int }; type t = struct { y: int }; fn f(p: *s, q: *t) void = { *p = *q; };") == 1);
 };
 
 @test fn indirect_assignment_errors() void = {

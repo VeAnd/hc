@@ -58,6 +58,8 @@ export fn next(l: *lexer) (token | error) = {
 		yield colon(l);
 	case ',' =>
 		yield kind::COMMA;
+	case '.' =>
+		yield kind::DOT;
 	case '=' =>
 		yield follow(l, '=', kind::EQUAL_EQUAL, kind::EQUAL);
 	case '<' =>

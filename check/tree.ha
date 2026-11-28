@@ -53,6 +53,22 @@ export type indirect_assign = struct {
 	value: *expr,
 };
 
+// Adresa pole: adresa struktury posunutá o off bajtů.
+export type field_address = struct {
+	base: *expr,
+	off: size,
+};
+
+export type field_init = struct {
+	off: size,
+	value: *expr,
+};
+
+// Literál struktury, pole v pořadí vyhodnocení
+export type struct_literal = struct {
+	fields: []field_init,
+};
+
 export type block = struct {
 	exprs: []*expr,
 };
@@ -104,7 +120,7 @@ export type expr = struct {
 	value: (u64 | bool | void | binary | block | return_expr | binding
 		| assign | access | call | if_expr | for_loop | break_stmt
 		| continue_stmt | unary | address | deref | indirect_assign
-		| cast),
+		| cast | field_address | struct_literal),
 };
 
 export type func = struct {
@@ -140,12 +156,20 @@ fn check_func(
 	const mark = len(ctx.scope);
 	defer delete(ctx.scope[mark..]);
 
+	if (is_struct(result)) {
+		report(ctx, obj.decl.pos,
+			"strukturu zatím nelze vracet hodnotou")?;
+	};
+
 	const prototype = f.prototype.repr as ast::func_type;
 	let params: []*variable = [];
 	for (let i = 0z; i < len(prototype.params); i += 1) {
 		const p = &prototype.params[i];
 		const t = signature.params[i];
-		if (!is_scalar(t) && !(typesys::dealias(t).repr
+		if (is_struct(t)) {
+			report(ctx, p.pos,
+				"strukturu zatím předávejte ukazatelem")?;
+		} else if (!is_scalar(t) && !(typesys::dealias(t).repr
 				is typesys::invalid)) {
 			report(ctx, p.pos,
 				"zatím jen celočíselné parametry, bool a ukazatele")?;
@@ -209,6 +233,10 @@ fn check_expr(
 		yield check_cast(ctx, e.pos, c, expected)?;
 	case let c: ast::call =>
 		yield check_call_value(ctx, e.pos, c, expected)?;
+	case let m: ast::member =>
+		yield check_member(ctx, e.pos, m, expected)?;
+	case let l: ast::struct_literal =>
+		yield check_literal(ctx, e.pos, l, expected)?;
 	case =>
 		report(ctx, e.pos, "tento výraz jako hodnotu zatím neumím")?;
 		yield void;
@@ -414,45 +442,51 @@ fn check_cast(
 	})?;
 };
 
-// "&x": adresa proměnné nebo parametru.
+// "&x" a "&a.x": adresa proměnné nebo pole.
 fn check_address(
 	ctx: *context,
 	pos: source::pos,
 	e: *ast::expr,
 	expected: *typesys::_type,
 ) (*expr | void | nomem) = {
-	let found: nullable *variable = null;
+	let found: (place | void) = void;
 	match (e.repr) {
 	case let n: ast::name =>
-		found = find_variable(ctx, n.ident)?;
-	case => void;
+		match (find_variable(ctx, n.ident)?) {
+		case let v: *variable =>
+			found = variable_place(ctx, pos, v)?;
+		case null =>
+			report(ctx, pos,
+				"adresu lze vzít jen od proměnné nebo pole")?;
+		};
+	case let m: ast::member =>
+		found = field_place(ctx, e.pos, m)?;
+	case =>
+		report(ctx, pos, "adresu lze vzít jen od proměnné nebo pole")?;
 	};
-	const target = match (found) {
-	case let l: *variable =>
+	const location = match (found) {
+	case let l: place =>
 		yield l;
-	case null =>
-		report(ctx, pos, "adresu lze vzít jen od proměnné")?;
+	case void =>
 		return;
 	};
 	// bez typů "const" by šla konstanta přes ukazatel změnit
-	if (target.is_const) {
+	if (location.is_const) {
 		report(ctx, pos, "adresu konstanty zatím vzít nelze")?;
 		return;
 	};
-	if (typesys::dealias(target._type).repr is typesys::invalid) {
+	const referent = referent_of(location.addr.result) as *typesys::_type;
+	if (typesys::dealias(referent).repr is typesys::invalid) {
 		return;
 	};
-	const t = typesys::lookup_pointer(&ctx.store, target._type)?;
-	if (typesys::dealias(expected) != t) {
+	if (typesys::dealias(expected) != location.addr.result) {
 		report(ctx, pos, "typ ukazatele neodpovídá")?;
 		return;
 	};
-	return alloc(expr {
-		pos = pos,
-		result = expected,
-		terminates = false,
-		value = address { target = target },
-	})?;
+	let result = location.addr;
+	result.pos = pos;
+	result.result = expected;
+	return result;
 };
 
 // "*p" jako hodnota.
@@ -514,9 +548,9 @@ fn check_pointer(
 	if (typesys::dealias(referent).repr is typesys::invalid) {
 		return;
 	};
-	if (!is_scalar(referent)) {
+	if (!is_storable(referent)) {
 		report(ctx, pos,
-			"přes ukazatel zatím umím jen čísla, bool a ukazatele")?;
+			"přes ukazatel zatím jen čísla, bool, ukazatele a struktury")?;
 		return;
 	};
 	return check_expr(ctx, e, t);
@@ -591,7 +625,11 @@ fn infer(
 	case let c: ast::call =>
 		return infer_call(ctx, c);
 	case let c: ast::cast =>
-		return infer_cast(ctx, c);
+		return infer_type(ctx, c._type);
+	case let l: ast::struct_literal =>
+		return infer_type(ctx, l._type);
+	case let m: ast::member =>
+		return infer_member(ctx, m);
 	case let u: ast::unary =>
 		switch (u.op) {
 		case ast::unop::NEG, ast::unop::NOT =>
@@ -622,14 +660,15 @@ fn infer(
 	};
 };
 
-// Cílový typ přetypování. Chyby v něm ohlásí až check_cast.
-fn infer_cast(
+// Typ zapsaný ve výrazu (přetypování, literál). Chyby v něm ohlásí až
+// kontrola celého výrazu.
+fn infer_type(
 	ctx: *context,
-	c: ast::cast,
+	written: *ast::_type,
 ) (*typesys::_type | void | nomem) = {
 	const mark = len(ctx.diags);
 	defer delete(ctx.diags[mark..]);
-	const t = walk_type(ctx, c._type, false)?;
+	const t = walk_type(ctx, written, false)?;
 	if (typesys::dealias(t).repr is typesys::invalid) {
 		return;
 	};
@@ -646,6 +685,13 @@ fn infer_address(
 		case let v: *variable =>
 			return typesys::lookup_pointer(&ctx.store, v._type)?;
 		case null =>
+			return;
+		};
+	case ast::member =>
+		match (infer(ctx, e)?) {
+		case let t: *typesys::_type =>
+			return typesys::lookup_pointer(&ctx.store, t)?;
+		case void =>
 			return;
 		};
 	case =>

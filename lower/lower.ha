@@ -1,4 +1,5 @@
 // Typovaný strom → IL.
+// Hodnotou výrazu typu struktura je adresa, na které struktura leží.
 use ast;
 use check;
 use fmt;
@@ -121,6 +122,10 @@ fn lower_expr(
 		yield lower_unary(bld, e.result, u)?;
 	case let c: check::cast =>
 		yield lower_cast(bld, e.result, c)?;
+	case let f: check::field_address =>
+		yield lower_field_address(bld, f)?;
+	case let s: check::struct_literal =>
+		yield lower_literal(bld, e.result, s)?;
 	case let c: check::if_expr =>
 		lower_if(bld, c)?;
 		yield void;
@@ -232,6 +237,10 @@ fn lower_cast(
 	c: check::cast,
 ) (u64 | ir::temp | error | nomem) = {
 	const value = operand(bld, c.operand)?;
+	if (is_struct(t)) {
+		// strukturu lze přetypovat jen na tentýž typ
+		return value;
+	};
 	const from = c.operand.result;
 	const from_class = class_of(from)?;
 	const to_class = class_of(t)?;
@@ -347,6 +356,80 @@ fn lower_deref(
 	return load_value(bld, t, addr);
 };
 
+fn lower_field_address(
+	bld: *builder,
+	f: check::field_address,
+) (ir::temp | error | nomem) = {
+	const base = pointer_operand(bld, f.base)?;
+	return add_offset(bld, base, f.off)?;
+};
+
+// Literál se sestaví v pomocném slotu. Teprve potom se zkopíruje tam,
+// kam patří, takže smí číst proměnnou, do které se přiřazuje.
+fn lower_literal(
+	bld: *builder,
+	t: *typesys::_type,
+	s: check::struct_literal,
+) (ir::temp | error | nomem) = {
+	const addr = reserve(bld, t.layout)?;
+	for (let field .. s.fields) {
+		const value = operand(bld, field.value)?;
+		const target = add_offset(bld, addr, field.off)?;
+		store_value(bld, field.value.result, value, target)?;
+	};
+	return addr;
+};
+
+// Adresa posunutá o off bajtů.
+fn add_offset(
+	bld: *builder,
+	base: ir::temp,
+	off: size,
+) (ir::temp | nomem) = {
+	if (off == 0) {
+		return base;
+	};
+	const dest = new_temp(bld);
+	append(bld.insts, ir::binary {
+		dest = dest,
+		class = ir::class::L,
+		op = ir::op::ADD,
+		left = base,
+		right = off: u64,
+	})?;
+	return dest;
+};
+
+// Zkopíruje strukturu po kusech velkých jako její zarovnání, včetně
+// případné výplně mezi poli.
+fn copy_struct(
+	bld: *builder,
+	t: *typesys::_type,
+	from: ir::temp,
+	to: ir::temp,
+) (void | error | nomem) = {
+	const shape = typesys::dealias(t).layout;
+	const class = if (shape.alignment == 8) ir::class::L else ir::class::W;
+	for (let off = 0z; off < shape.bytes; off += shape.alignment) {
+		const source = add_offset(bld, from, off)?;
+		const value = new_temp(bld);
+		append(bld.insts, ir::load {
+			dest = value,
+			class = class,
+			bytes = shape.alignment,
+			signed = false,
+			addr = source,
+		})?;
+		const target = add_offset(bld, to, off)?;
+		append(bld.insts, ir::store {
+			class = class,
+			bytes = shape.alignment,
+			value = value,
+			addr = target,
+		})?;
+	};
+};
+
 // "*p = v" a "*p op= v". Adresa se vyhodnotí jen jednou. U složeného
 // přiřazení se stará hodnota čte před pravou stranou, stejně jako
 // u proměnné.
@@ -388,6 +471,9 @@ fn load_value(
 	t: *typesys::_type,
 	addr: ir::temp,
 ) (ir::temp | error | nomem) = {
+	if (is_struct(t)) {
+		return addr; // strukturu zastupuje její adresa
+	};
 	const class = class_of(t)?;
 	const dest = new_temp(bld);
 	append(bld.insts, ir::load {
@@ -407,6 +493,9 @@ fn store_value(
 	value: (u64 | ir::temp),
 	addr: ir::temp,
 ) (void | error | nomem) = {
+	if (is_struct(t)) {
+		return copy_struct(bld, t, value as ir::temp, addr);
+	};
 	const class = class_of(t)?;
 	append(bld.insts, ir::store {
 		class = class,
@@ -429,14 +518,19 @@ fn add_slot(
 	bld: *builder,
 	target: *check::variable,
 ) (ir::temp | nomem) = {
+	const addr = reserve(bld, target._type.layout)?;
+	append(bld.slots, slot { target = target, addr = addr })?;
+	return addr;
+};
+
+// Vyhradí slot daného rozložení.
+fn reserve(bld: *builder, shape: typesys::layout) (ir::temp | nomem) = {
 	const addr = new_temp(bld);
-	const shape = target._type.layout;
 	append(bld.allocs, ir::alloc_slot {
 		dest = addr,
 		bytes = shape.bytes,
 		alignment = shape.alignment,
 	})?;
-	append(bld.slots, slot { target = target, addr = addr })?;
 	return addr;
 };
 
@@ -732,6 +826,9 @@ fn relation(op: ast::binop, unsigned: bool) ir::relation = {
 
 // Velikost hodnoty v paměti v bajtech.
 fn size_of(t: *typesys::_type) size = typesys::dealias(t).layout.bytes;
+
+fn is_struct(t: *typesys::_type) bool =
+	typesys::dealias(t).repr is typesys::struct_type;
 
 // Celočíselný typ se znaménkem.
 fn is_signed(t: *typesys::_type) bool = {

@@ -469,16 +469,36 @@ fn unary(p: *parser) (ast::expr | lex::error | nomem) = {
 	};
 };
 
-// Volání váže silněji než všechny operátory.
+// Volání a přístup k poli váží silněji než všechny operátory.
 fn postfix(p: *parser) (ast::expr | lex::error | nomem) = {
 	let result = primary(p)?;
-	for (p.tok.kind == lex::kind::LPAREN) {
-		const pos = advance(p)?.pos;
-		const args = arguments(p)?;
-		const callee = alloc(result)?;
-		result = ast::expr {
-			pos = pos,
-			repr = ast::call { callee = callee, args = args },
+	for (true) {
+		switch (p.tok.kind) {
+		case lex::kind::LPAREN =>
+			const pos = advance(p)?.pos;
+			const args = arguments(p)?;
+			const callee = alloc(result)?;
+			result = ast::expr {
+				pos = pos,
+				repr = ast::call {
+					callee = callee,
+					args = args,
+				},
+			};
+		case lex::kind::DOT =>
+			const pos = advance(p)?.pos;
+			const name = want(p, lex::kind::IDENT,
+				"očekáváno jméno pole")?;
+			const object = alloc(result)?;
+			result = ast::expr {
+				pos = pos,
+				repr = ast::member {
+					object = object,
+					name = name.text,
+				},
+			};
+		case =>
+			break;
 		};
 	};
 	return result;
@@ -498,7 +518,8 @@ fn arguments(p: *parser) ([]*ast::expr | lex::error | nomem) = {
 	return args;
 };
 
-// Číslo, true, false, void, jméno, if, for, blok nebo výraz v závorkách.
+// Číslo, true, false, void, jméno, literál struktury, if, for, blok nebo
+// výraz v závorkách.
 fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	if (p.tok.kind == lex::kind::LBRACE) {
@@ -537,7 +558,43 @@ fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	if (len(id) == 1 && id[0] == "void") {
 		return ast::expr { pos = pos, repr = ast::void_literal };
 	};
+	// jméno následované "{" může být jen literál struktury
+	if (p.tok.kind == lex::kind::LBRACE) {
+		return struct_literal(p, pos, id);
+	};
 	return ast::expr { pos = pos, repr = ast::name { ident = id } };
+};
+
+// "{ x = 1, y = 2 }" za jménem typu. Za posledním polem smí být čárka.
+fn struct_literal(
+	p: *parser,
+	pos: source::pos,
+	id: ast::ident,
+) (ast::expr | lex::error | nomem) = {
+	const t = alloc(ast::_type { pos = pos, repr = named(id) })?;
+	want(p, lex::kind::LBRACE, "očekávána '{'")?;
+	let fields: []ast::field_value = [];
+	for (true) {
+		const name = want(p, lex::kind::IDENT, "očekáváno jméno pole")?;
+		want(p, lex::kind::EQUAL, "očekáváno '='")?;
+		const value = alloc(expr(p)?)?;
+		append(fields, ast::field_value {
+			pos = name.pos,
+			name = name.text,
+			value = value,
+		})?;
+		if (!accept(p, lex::kind::COMMA)?) {
+			break;
+		};
+		if (p.tok.kind == lex::kind::RBRACE) {
+			break;
+		};
+	};
+	want(p, lex::kind::RBRACE, "očekávána '}'")?;
+	return ast::expr {
+		pos = pos,
+		repr = ast::struct_literal { _type = t, fields = fields },
+	};
 };
 
 // "{ příkaz; příkaz; }"
