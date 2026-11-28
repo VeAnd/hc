@@ -21,6 +21,8 @@ fn emit_data(out: io::handle, d: *ir::data) (void | io::error) = {
 	const width: str = switch (d.bytes) {
 	case 1 =>
 		yield "b";
+	case 2 =>
+		yield "h";
 	case 4 =>
 		yield "w";
 	case =>
@@ -94,11 +96,44 @@ fn emit_inst(out: io::handle, i: ir::inst) (void | io::error) = {
 		fmt::fprintfln(out, "\t%t{} =l alloc{} {}",
 			a.dest.id, alignment, a.bytes)?;
 	case let l: ir::load =>
-		const width: str = if (l.is_byte) "ub" else letter(l.class);
+		const width: str = switch (l.bytes) {
+		case 1 =>
+			yield if (l.signed) "sb" else "ub";
+		case 2 =>
+			yield if (l.signed) "sh" else "uh";
+		case =>
+			yield letter(l.class);
+		};
 		fmt::fprintfln(out, "\t%t{} ={} load{} %t{}",
 			l.dest.id, letter(l.class), width, l.addr.id)?;
+	case let x: ir::extend =>
+		// např. "extsb", "extuw"
+		const sign: str = if (x.signed) "s" else "u";
+		const width: str = switch (x.bytes) {
+		case 1 =>
+			yield "b";
+		case 2 =>
+			yield "h";
+		case =>
+			yield "w";
+		};
+		fmt::fprintf(out, "\t%t{} ={} ext{}{} ",
+			x.dest.id, letter(x.class), sign, width)?;
+		emit_value(out, x.value)?;
+		fmt::fprintln(out)?;
+	case let t: ir::truncate =>
+		fmt::fprintf(out, "\t%t{} =w copy ", t.dest.id)?;
+		emit_value(out, t.value)?;
+		fmt::fprintln(out)?;
 	case let s: ir::store =>
-		const width: str = if (s.is_byte) "b" else letter(s.class);
+		const width: str = switch (s.bytes) {
+		case 1 =>
+			yield "b";
+		case 2 =>
+			yield "h";
+		case =>
+			yield letter(s.class);
+		};
 		fmt::fprintf(out, "\tstore{} ", width)?;
 		emit_value(out, s.value)?;
 		fmt::fprintfln(out, ", %t{}", s.addr.id)?;

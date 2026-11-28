@@ -31,6 +31,11 @@ export type unary = struct {
 	operand: *expr,
 };
 
+// "operand: typ", cílový typ je typ celého výrazu
+export type cast = struct {
+	operand: *expr,
+};
+
 // "&x"
 export type address = struct {
 	target: *variable,
@@ -98,7 +103,8 @@ export type expr = struct {
 	terminates: bool, // řízení se za tento výraz nedostane
 	value: (u64 | bool | void | binary | block | return_expr | binding
 		| assign | access | call | if_expr | for_loop | break_stmt
-		| continue_stmt | unary | address | deref | indirect_assign),
+		| continue_stmt | unary | address | deref | indirect_assign
+		| cast),
 };
 
 export type func = struct {
@@ -142,7 +148,7 @@ fn check_func(
 		if (!is_scalar(t) && !(typesys::dealias(t).repr
 				is typesys::invalid)) {
 			report(ctx, p.pos,
-				"zatím jen parametry typu int, size, bool a ukazatele")?;
+				"zatím jen celočíselné parametry, bool a ukazatele")?;
 		};
 		const target = alloc(variable {
 			name = p.name,
@@ -199,6 +205,8 @@ fn check_expr(
 		else check_binary(ctx, e.pos, b, expected)?;
 	case let u: ast::unary =>
 		yield check_unary(ctx, e.pos, u, expected)?;
+	case let c: ast::cast =>
+		yield check_cast(ctx, e.pos, c, expected)?;
 	case let c: ast::call =>
 		yield check_call_value(ctx, e.pos, c, expected)?;
 	case =>
@@ -332,8 +340,9 @@ fn check_unary(
 	let operand: nullable *expr = null;
 	match (u.operand.repr) {
 	case let n: u64 =>
-		// 2147483648 se do int nevejde, ale -2147483648 ano
-		if (u.op == ast::unop::NEG && n == 2147483648) {
+		// nejmenší hodnota: 128 se do i8 nevejde, ale -128 ano
+		if (u.op == ast::unop::NEG
+				&& n == typesys::largest(kind_of(expected)) + 1) {
 			operand = alloc(expr {
 				pos = u.operand.pos,
 				result = expected,
@@ -356,6 +365,52 @@ fn check_unary(
 		result = expected,
 		terminates = false,
 		value = unary { op = u.op, operand = operand as *expr },
+	})?;
+};
+
+// "x: t": mezi celočíselnými typy, nebo mezi typem a jeho aliasem.
+fn check_cast(
+	ctx: *context,
+	pos: source::pos,
+	c: ast::cast,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	const target = walk_type(ctx, c._type, false)?;
+	if (typesys::dealias(target).repr is typesys::invalid) {
+		return;
+	};
+	const from = match (infer(ctx, c.operand)?) {
+	case let t: *typesys::_type =>
+		yield t;
+	case void =>
+		// samotné konstanty dostanou rovnou cílový typ
+		yield if (is_integer(target)) target
+			else typesys::lookup_builtin(&ctx.store,
+				ast::builtin::INT)?;
+	};
+	if (typesys::dealias(from).repr is typesys::invalid) {
+		return;
+	};
+	if (!(is_integer(from) && is_integer(target))
+			&& typesys::dealias(from) != typesys::dealias(target)) {
+		report(ctx, pos, "takto přetypovat nelze")?;
+		return;
+	};
+	const operand = match (check_expr(ctx, c.operand, from)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	if (target != expected) {
+		report(ctx, pos, "typ přetypování neodpovídá")?;
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		terminates = false,
+		value = cast { operand = operand },
 	})?;
 };
 
@@ -461,7 +516,7 @@ fn check_pointer(
 	};
 	if (!is_scalar(referent)) {
 		report(ctx, pos,
-			"přes ukazatel zatím umím jen int, size, bool a ukazatele")?;
+			"přes ukazatel zatím umím jen čísla, bool a ukazatele")?;
 		return;
 	};
 	return check_expr(ctx, e, t);
@@ -535,6 +590,8 @@ fn infer(
 		};
 	case let c: ast::call =>
 		return infer_call(ctx, c);
+	case let c: ast::cast =>
+		return infer_cast(ctx, c);
 	case let u: ast::unary =>
 		switch (u.op) {
 		case ast::unop::NEG, ast::unop::NOT =>
@@ -563,6 +620,20 @@ fn infer(
 	case =>
 		return;
 	};
+};
+
+// Cílový typ přetypování. Chyby v něm ohlásí až check_cast.
+fn infer_cast(
+	ctx: *context,
+	c: ast::cast,
+) (*typesys::_type | void | nomem) = {
+	const mark = len(ctx.diags);
+	defer delete(ctx.diags[mark..]);
+	const t = walk_type(ctx, c._type, false)?;
+	if (typesys::dealias(t).repr is typesys::invalid) {
+		return;
+	};
+	return t;
 };
 
 fn infer_address(
@@ -622,7 +693,7 @@ fn is_bool(t: *typesys::_type) bool = {
 fn is_signed(t: *typesys::_type) bool = {
 	match (typesys::dealias(t).repr) {
 	case let b: ast::builtin =>
-		return b == ast::builtin::INT;
+		return typesys::is_signed(b);
 	case => void;
 	};
 	return false;
@@ -647,7 +718,7 @@ fn is_scalar(t: *typesys::_type) bool =
 fn is_integer(t: *typesys::_type) bool = {
 	match (typesys::dealias(t).repr) {
 	case let b: ast::builtin =>
-		return b == ast::builtin::INT || b == ast::builtin::SIZE;
+		return typesys::is_integer(b);
 	case => void;
 	};
 	return false;
@@ -663,8 +734,7 @@ fn fits(value: (u64 | bool | void), t: *typesys::_type) bool = {
 	};
 	return match (value) {
 	case let n: u64 =>
-		yield b == ast::builtin::SIZE
-			|| (b == ast::builtin::INT && n <= 2147483647);
+		yield typesys::is_integer(b) && n <= typesys::largest(b);
 	case bool =>
 		yield b == ast::builtin::BOOL;
 	case void =>

@@ -30,8 +30,8 @@ fn compile(src: str) ir::program = {
 	const entry = out.funcs[0].blocks[0];
 	assert(entry.insts[0] is ir::alloc_slot);
 	assert(entry.insts[1] is ir::alloc_slot);
-	assert((entry.insts[2] as ir::store).is_byte);
-	assert((entry.insts[3] as ir::load).is_byte);
+	assert((entry.insts[2] as ir::store).bytes == 1);
+	assert((entry.insts[3] as ir::load).bytes == 1);
 };
 
 @test fn join_block() void = {

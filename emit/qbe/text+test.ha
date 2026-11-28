@@ -51,6 +51,42 @@ use memio;
 		"export function w $answer() {\n@start\n\t%t0 =w call $add(w 40, w 2)\n\tret %t0\n}\n");
 };
 
+@test fn integer_widths() void = {
+	let insts: [_]ir::inst = [
+		ir::load {
+			dest = ir::temp { id = 0 },
+			class = ir::class::W,
+			bytes = 1,
+			signed = true,
+			addr = ir::temp { id = 1 },
+		},
+		ir::extend {
+			dest = ir::temp { id = 2 },
+			class = ir::class::L,
+			bytes = 4,
+			signed = false,
+			value = ir::temp { id = 0 },
+		},
+		ir::truncate {
+			dest = ir::temp { id = 3 },
+			value = ir::temp { id = 2 },
+		},
+		ir::store {
+			class = ir::class::W,
+			bytes = 2,
+			value = ir::temp { id = 3 },
+			addr = ir::temp { id = 1 },
+		},
+	];
+	let blocks = [ir::block {
+		label = "start",
+		insts = insts[..],
+		jump = ir::ret { value = ir::temp { id = 3 } },
+	}];
+	check_text(blocks[..],
+		"export function w $answer() {\n@start\n\t%t0 =w loadsb %t1\n\t%t2 =l extuw %t0\n\t%t3 =w copy %t2\n\tstoreh %t3, %t1\n\tret %t3\n}\n");
+};
+
 fn check_text(blocks: []ir::block, expected: str) void = {
 	let funcs = [ir::func {
 		symbol = "answer",

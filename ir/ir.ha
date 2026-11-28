@@ -41,15 +41,31 @@ export type alloc_slot = struct {
 export type load = struct {
 	dest: temp,
 	class: class,
-	is_byte: bool, // čte jen jeden bajt (bool)
+	bytes: size, // počet čtených bajtů: 1, 2, 4 nebo 8
+	signed: bool, // u 1 a 2 bajtů rozšíření se znaménkem
 	addr: temp,
 };
 
 export type store = struct {
 	class: class,
-	is_byte: bool, // zapíše jen jeden bajt (bool)
+	bytes: size, // počet zapsaných bajtů
 	value: (u64 | temp),
 	addr: temp,
+};
+
+// dest = spodních "bytes" bajtů hodnoty rozšířených na třídu dest
+export type extend = struct {
+	dest: temp,
+	class: class,
+	bytes: size, // 1, 2 nebo 4
+	signed: bool,
+	value: (u64 | temp),
+};
+
+// dest (třída W) = spodních 32 bitů hodnoty třídy L
+export type truncate = struct {
+	dest: temp,
+	value: (u64 | temp),
 };
 
 export type arg = struct {
@@ -99,7 +115,7 @@ export type symbol_addr = struct {
 };
 
 export type inst = (binary | alloc_slot | load | store | call | compare
-	| symbol_addr);
+	| symbol_addr | extend | truncate);
 
 // Návrat z funkce, void znamená bez hodnoty.
 export type ret = struct {
@@ -144,7 +160,7 @@ export type func = struct {
 export type data = struct {
 	symbol: str,
 	exported: bool,
-	bytes: size, // 1, 4 nebo 8, zároveň zarovnání
+	bytes: size, // 1, 2, 4 nebo 8, zároveň zarovnání
 	value: u64,
 };
 

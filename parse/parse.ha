@@ -292,6 +292,24 @@ fn named(id: ast::ident) (ast::builtin | ast::name) = {
 			return ast::builtin::STR;
 		case "void" =>
 			return ast::builtin::VOID;
+		case "uint" =>
+			return ast::builtin::UINT;
+		case "i8" =>
+			return ast::builtin::I8;
+		case "i16" =>
+			return ast::builtin::I16;
+		case "i32" =>
+			return ast::builtin::I32;
+		case "i64" =>
+			return ast::builtin::I64;
+		case "u8" =>
+			return ast::builtin::U8;
+		case "u16" =>
+			return ast::builtin::U16;
+		case "u32" =>
+			return ast::builtin::U32;
+		case "u64" =>
+			return ast::builtin::U64;
 		case => void;
 		};
 	};
@@ -299,7 +317,8 @@ fn named(id: ast::ident) (ast::builtin | ast::name) = {
 };
 
 // Priority od nejslabší: "||", "&&", "==" "!=", potom "<" "<=" ">" ">=",
-// potom "+" "-" a "*" "/" "%", nakonec unární "-" "!" "&" "*".
+// potom "+" "-", "*" "/" "%", přetypování ":" a nakonec unární
+// "-" "!" "&" "*".
 // Všechny binární operátory jsou levě asociativní.
 fn expr(p: *parser) (ast::expr | lex::error | nomem) = {
 	let left = conjunction(p)?;
@@ -380,7 +399,7 @@ fn additive(p: *parser) (ast::expr | lex::error | nomem) = {
 };
 
 fn term(p: *parser) (ast::expr | lex::error | nomem) = {
-	let left = unary(p)?;
+	let left = cast(p)?;
 	for (true) {
 		const op = switch (p.tok.kind) {
 		case lex::kind::STAR =>
@@ -393,7 +412,7 @@ fn term(p: *parser) (ast::expr | lex::error | nomem) = {
 			break;
 		};
 		const pos = advance(p)?.pos;
-		const right = unary(p)?;
+		const right = cast(p)?;
 		left = combine(op, pos, left, right)?;
 	};
 	return left;
@@ -413,7 +432,22 @@ fn combine(
 	};
 };
 
-// Unární operátory váží silněji než binární.
+// "x: typ" váže silněji než binární operátory, slaběji než unární.
+fn cast(p: *parser) (ast::expr | lex::error | nomem) = {
+	let result = unary(p)?;
+	for (p.tok.kind == lex::kind::COLON) {
+		const pos = advance(p)?.pos;
+		const t = type_ref(p)?;
+		const operand = alloc(result)?;
+		result = ast::expr {
+			pos = pos,
+			repr = ast::cast { operand = operand, _type = t },
+		};
+	};
+	return result;
+};
+
+// Unární operátory váží silněji než binární a přetypování.
 fn unary(p: *parser) (ast::expr | lex::error | nomem) = {
 	const op = switch (p.tok.kind) {
 	case lex::kind::MINUS =>
@@ -435,7 +469,7 @@ fn unary(p: *parser) (ast::expr | lex::error | nomem) = {
 	};
 };
 
-// Volání váže silněji než unární i binární operátory.
+// Volání váže silněji než všechny operátory.
 fn postfix(p: *parser) (ast::expr | lex::error | nomem) = {
 	let result = primary(p)?;
 	for (p.tok.kind == lex::kind::LPAREN) {

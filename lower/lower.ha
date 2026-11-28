@@ -93,7 +93,7 @@ fn lower_params(
 		const addr = add_slot(bld, targets[i])?;
 		append(bld.insts, ir::store {
 			class = params[i].class,
-			is_byte = is_bool(targets[i]._type),
+			bytes = size_of(targets[i]._type),
 			value = params[i].temp,
 			addr = addr,
 		})?;
@@ -119,6 +119,8 @@ fn lower_expr(
 			else lower_binary(bld, e.result, b)?;
 	case let u: check::unary =>
 		yield lower_unary(bld, e.result, u)?;
+	case let c: check::cast =>
+		yield lower_cast(bld, e.result, c)?;
 	case let c: check::if_expr =>
 		lower_if(bld, c)?;
 		yield void;
@@ -166,16 +168,87 @@ fn lower_binary(
 ) (ir::temp | error | nomem) = {
 	const left = operand(bld, b.left)?;
 	const right = operand(bld, b.right)?;
+	const op = operation(b.op, !is_signed(t));
+	return binary_inst(bld, t, op, left, right);
+};
+
+// Aritmetická instrukce. Výsledek u typů užších než 32 bitů hned ořízne
+// a znovu rozšíří, takže hodnota v registru vždy odpovídá typu.
+fn binary_inst(
+	bld: *builder,
+	t: *typesys::_type,
+	op: ir::op,
+	left: (u64 | ir::temp),
+	right: (u64 | ir::temp),
+) (ir::temp | error | nomem) = {
 	const class = class_of(t)?;
 	const dest = new_temp(bld);
 	append(bld.insts, ir::binary {
 		dest = dest,
 		class = class,
-		op = operation(b.op, is_unsigned(t)),
+		op = op,
 		left = left,
 		right = right,
 	})?;
+	return normalize(bld, t, dest);
+};
+
+// U typu užšího než 32 bitů doplní horní bity podle jeho znaménka.
+fn normalize(
+	bld: *builder,
+	t: *typesys::_type,
+	value: ir::temp,
+) (ir::temp | error | nomem) = {
+	const bytes = size_of(t);
+	if (bytes >= 4) {
+		return value;
+	};
+	return extend(bld, ir::class::W, bytes, is_signed(t), value)?;
+};
+
+fn extend(
+	bld: *builder,
+	class: ir::class,
+	bytes: size,
+	signed: bool,
+	value: (u64 | ir::temp),
+) (ir::temp | nomem) = {
+	const dest = new_temp(bld);
+	append(bld.insts, ir::extend {
+		dest = dest,
+		class = class,
+		bytes = bytes,
+		signed = signed,
+		value = value,
+	})?;
 	return dest;
+};
+
+// Přetypování mezi celými čísly. Mezi typy se stejnou šířkou 4 nebo
+// 8 bajtů se bity nemění a nevzniká žádná instrukce.
+fn lower_cast(
+	bld: *builder,
+	t: *typesys::_type,
+	c: check::cast,
+) (u64 | ir::temp | error | nomem) = {
+	const value = operand(bld, c.operand)?;
+	const from = c.operand.result;
+	const from_class = class_of(from)?;
+	const to_class = class_of(t)?;
+	if (to_class == ir::class::L && from_class == ir::class::W) {
+		// rozšíření se řídí znaménkem zdrojového typu
+		return extend(bld, to_class, 4, is_signed(from), value)?;
+	};
+	const bytes = size_of(t);
+	if (bytes < 4) {
+		return extend(bld, to_class, bytes, is_signed(t), value)?;
+	};
+	if (to_class == ir::class::W && from_class == ir::class::L) {
+		const dest = new_temp(bld);
+		append(bld.insts, ir::truncate { dest = dest, value = value })?;
+		return dest;
+	};
+	return value;
 };
 
 // "-x" je "0 - x", "!x" je porovnání s nulou. "&" a "*" mají v typovaném
@@ -186,18 +259,12 @@ fn lower_unary(
 	u: check::unary,
 ) (ir::temp | error | nomem) = {
 	const value = operand(bld, u.operand)?;
-	const class = class_of(t)?;
-	const dest = new_temp(bld);
 	switch (u.op) {
 	case ast::unop::NEG =>
-		append(bld.insts, ir::binary {
-			dest = dest,
-			class = class,
-			op = ir::op::SUB,
-			left = 0u64,
-			right = value,
-		})?;
+		return binary_inst(bld, t, ir::op::SUB, 0u64, value);
 	case ast::unop::NOT =>
+		const class = class_of(t)?;
+		const dest = new_temp(bld);
 		append(bld.insts, ir::compare {
 			dest = dest,
 			operands = class,
@@ -205,10 +272,10 @@ fn lower_unary(
 			left = value,
 			right = 0u64,
 		})?;
+		return dest;
 	case ast::unop::ADDR, ast::unop::DEREF =>
 		abort("očekáván unární operátor \"-\" nebo \"!\"");
 	};
-	return dest;
 };
 
 // Zkrácené vyhodnocení: pravá strana se počítá, jen když o výsledku
@@ -227,7 +294,7 @@ fn lower_logical(
 	const left = operand(bld, b.left)?;
 	append(bld.insts, ir::store {
 		class = ir::class::W,
-		is_byte = false,
+		bytes = 4,
 		value = left,
 		addr = addr,
 	})?;
@@ -245,7 +312,7 @@ fn lower_logical(
 	const right = operand(bld, b.right)?;
 	append(bld.insts, ir::store {
 		class = ir::class::W,
-		is_byte = false,
+		bytes = 4,
 		value = right,
 		addr = addr,
 	})?;
@@ -256,7 +323,8 @@ fn lower_logical(
 	append(bld.insts, ir::load {
 		dest = dest,
 		class = ir::class::W,
-		is_byte = false,
+		bytes = 4,
+		signed = false,
 		addr = addr,
 	})?;
 	return dest;
@@ -292,16 +360,8 @@ fn lower_indirect_assign(
 	case let op: ast::binop =>
 		const old = load_value(bld, t, addr)?;
 		const right = operand(bld, a.value)?;
-		const class = class_of(t)?;
-		const dest = new_temp(bld);
-		append(bld.insts, ir::binary {
-			dest = dest,
-			class = class,
-			op = operation(op, is_unsigned(t)),
-			left = old,
-			right = right,
-		})?;
-		yield dest;
+		yield binary_inst(bld, t, operation(op, !is_signed(t)),
+			old, right)?;
 	case void =>
 		yield operand(bld, a.value)?;
 	};
@@ -333,7 +393,8 @@ fn load_value(
 	append(bld.insts, ir::load {
 		dest = dest,
 		class = class,
-		is_byte = is_bool(t),
+		bytes = size_of(t),
+		signed = is_signed(t),
 		addr = addr,
 	})?;
 	return dest;
@@ -349,7 +410,7 @@ fn store_value(
 	const class = class_of(t)?;
 	append(bld.insts, ir::store {
 		class = class,
-		is_byte = is_bool(t),
+		bytes = size_of(t),
 		value = value,
 		addr = addr,
 	})?;
@@ -399,7 +460,8 @@ fn lower_call(
 			args = args,
 			result = ir::call_result { dest = dest, class = class },
 		})?;
-		return dest;
+		// funkce v C nemusí horní bity úzkého výsledku vyplnit
+		return normalize(bld, t, dest);
 	case void =>
 		append(bld.insts, ir::call {
 			symbol = c.symbol,
@@ -443,7 +505,7 @@ fn lower_compare(
 	append(bld.insts, ir::compare {
 		dest = dest,
 		operands = class,
-		rel = relation(b.op, is_unsigned(b.left.result)),
+		rel = relation(b.op, !is_signed(b.left.result)),
 		left = left,
 		right = right,
 	})?;
@@ -668,19 +730,14 @@ fn relation(op: ast::binop, unsigned: bool) ir::relation = {
 	};
 };
 
-fn is_bool(t: *typesys::_type) bool = {
-	match (typesys::dealias(t).repr) {
-	case let b: ast::builtin =>
-		return b == ast::builtin::BOOL;
-	case => void;
-	};
-	return false;
-};
+// Velikost hodnoty v paměti v bajtech.
+fn size_of(t: *typesys::_type) size = typesys::dealias(t).layout.bytes;
 
-fn is_unsigned(t: *typesys::_type) bool = {
+// Celočíselný typ se znaménkem.
+fn is_signed(t: *typesys::_type) bool = {
 	match (typesys::dealias(t).repr) {
 	case let b: ast::builtin =>
-		return b == ast::builtin::SIZE;
+		return typesys::is_signed(b);
 	case => void;
 	};
 	return false;
@@ -691,14 +748,12 @@ fn result_class(t: *typesys::_type) (ir::class | void | error) = {
 	case typesys::pointer_type =>
 		return ir::class::L;
 	case let b: ast::builtin =>
-		switch (b) {
-		case ast::builtin::BOOL, ast::builtin::INT =>
-			return ir::class::W;
-		case ast::builtin::SIZE =>
-			return ir::class::L;
-		case ast::builtin::VOID =>
+		if (b == ast::builtin::VOID) {
 			return;
-		case ast::builtin::STR => void;
+		};
+		if (b != ast::builtin::STR) {
+			return if (typesys::builtin(b).bytes == 8) ir::class::L
+				else ir::class::W;
 		};
 	case => void;
 	};

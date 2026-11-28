@@ -31,7 +31,7 @@ fn resolve_constant(
 	};
 	if (!is_integer(t) && !is_bool(t)) {
 		report(ctx, obj.decl.pos,
-			"zatím jen konstanty typu int, size a bool")?;
+			"zatím jen celočíselné konstanty a bool")?;
 		return;
 	};
 	match (constant_init(ctx, c.init, t)?) {
@@ -78,7 +78,7 @@ fn resolve_global(
 	};
 	if (!is_scalar(t)) {
 		report(ctx, obj.decl.pos,
-			"zatím jen globální proměnné typu int, size, bool a ukazatele")?;
+			"zatím jen celočíselné globální proměnné, bool a ukazatele")?;
 		return;
 	};
 	const init = match (g.init) {
@@ -138,6 +138,13 @@ fn constant_value(e: *expr) (u64 | void) = {
 		};
 	case let b: binary =>
 		return constant_binary(b);
+	case let c: cast =>
+		match (constant_value(c.operand)) {
+		case let a: u64 =>
+			return eval::truncate(kind_of(e.result), a);
+		case void =>
+			return;
+		};
 	case =>
 		return;
 	};
@@ -169,14 +176,15 @@ fn constant_binary(b: binary) (u64 | void) = {
 	};
 };
 
-fn kind_of(t: *typesys::_type) eval::kind = {
-	if (is_bool(t)) {
-		return eval::kind::BOOL;
+// Vestavěný typ, podle kterého se počítá. Jiné než vestavěné typy
+// konstantní hodnotu nemají.
+fn kind_of(t: *typesys::_type) ast::builtin = {
+	match (typesys::dealias(t).repr) {
+	case let b: ast::builtin =>
+		return b;
+	case =>
+		return ast::builtin::INT;
 	};
-	if (is_signed(t)) {
-		return eval::kind::INT;
-	};
-	return eval::kind::SIZE;
 };
 
 fn find_object(

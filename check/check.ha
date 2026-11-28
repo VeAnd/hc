@@ -204,6 +204,9 @@ fn walk_expr(ctx: *context, e: *ast::expr) (void | nomem) = {
 		} else {
 			walk_expr(ctx, u.operand)?;
 		};
+	case let c: ast::cast =>
+		walk_expr(ctx, c.operand)?;
+		walk_type(ctx, c._type, false)?;
 	case =>
 		report(ctx, e.pos, "v inicializátoru to zatím neumím")?;
 	};

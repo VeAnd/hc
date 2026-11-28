@@ -14,17 +14,47 @@ export fn pointer() layout = layout { bytes = 8, alignment = 8 };
 
 export fn builtin(b: ast::builtin) layout = {
 	return switch (b) {
-	case ast::builtin::BOOL =>
+	case ast::builtin::BOOL, ast::builtin::I8, ast::builtin::U8 =>
 		yield layout { bytes = 1, alignment = 1 };
-	case ast::builtin::INT =>
+	case ast::builtin::I16, ast::builtin::U16 =>
+		yield layout { bytes = 2, alignment = 2 };
+	case ast::builtin::INT, ast::builtin::UINT, ast::builtin::I32,
+			ast::builtin::U32 =>
 		yield layout { bytes = 4, alignment = 4 };
-	case ast::builtin::SIZE =>
+	case ast::builtin::SIZE, ast::builtin::I64, ast::builtin::U64 =>
 		yield layout { bytes = 8, alignment = 8 };
 	case ast::builtin::STR => // data, délka, kapacita
 		yield layout { bytes = 24, alignment = 8 };
 	case ast::builtin::VOID =>
 		yield unknown();
 	};
+};
+
+export fn is_integer(b: ast::builtin) bool = {
+	switch (b) {
+	case ast::builtin::BOOL, ast::builtin::STR, ast::builtin::VOID =>
+		return false;
+	case =>
+		return true;
+	};
+};
+
+// Celočíselný typ se znaménkem.
+export fn is_signed(b: ast::builtin) bool = {
+	switch (b) {
+	case ast::builtin::INT, ast::builtin::I8, ast::builtin::I16,
+			ast::builtin::I32, ast::builtin::I64 =>
+		return true;
+	case =>
+		return false;
+	};
+};
+
+// Největší hodnota celočíselného typu.
+export fn largest(b: ast::builtin) u64 = {
+	const bits = (builtin(b).bytes * 8): u64;
+	const all: u64 = if (bits == 64) ~0u64 else (1u64 << bits) - 1;
+	return if (is_signed(b)) all >> 1 else all;
 };
 
 // Přidá pole na konec struktury a vrátí jeho posun od začátku.

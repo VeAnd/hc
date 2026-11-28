@@ -20,6 +20,15 @@ export type builtin = enum {
 	SIZE,
 	STR,
 	VOID,
+	UINT,
+	I8,
+	I16,
+	I32,
+	I64,
+	U8,
+	U16,
+	U32,
+	U64,
 };
 
 export type name = struct {
@@ -105,6 +114,12 @@ export type unary = struct {
 	operand: *expr,
 };
 
+// "operand: typ"
+export type cast = struct {
+	operand: *expr,
+	_type: *_type,
+};
+
 export type block = struct {
 	exprs: []*expr,
 };
@@ -154,7 +169,7 @@ export type expr = struct {
 	pos: source::pos, // u operátoru jeho pozice
 	repr: (u64 | bool | name | void_literal | binary | block | return_expr
 		| binding | assign | call | if_expr | for_loop | break_stmt
-		| continue_stmt | unary),
+		| continue_stmt | unary | cast),
 };
 
 export type decl_const = struct {

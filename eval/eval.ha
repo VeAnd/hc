@@ -1,37 +1,37 @@
-// Konstantní aritmetika nad hodnotami cílového stroje. int je 32bitový
-// se znaménkem, size 64bitový bez znaménka. Hodnota se ukládá jako u64,
-// int rozšířený se znaménkem, bool jako 0 nebo 1.
+// Konstantní aritmetika nad hodnotami cílového stroje. Hodnota se ukládá
+// jako u64: u typů se znaménkem rozšířená se znaménkem, jinak nulami,
+// bool jako 0 nebo 1.
 use ast;
-
-export type kind = enum {
-	BOOL,
-	INT,
-	SIZE,
-};
+use typesys;
 
 export type zero_division = !void;
 
-// Ořízne hodnotu na šířku typu, přetečení tedy "přetočí".
-export fn truncate(k: kind, v: u64) u64 = {
-	switch (k) {
-	case kind::BOOL =>
+// Ořízne hodnotu na šířku typu t, přetečení tedy "přetočí".
+export fn truncate(t: ast::builtin, v: u64) u64 = {
+	if (t == ast::builtin::BOOL) {
 		return v & 1;
-	case kind::INT =>
-		return v: u32: i32: i64: u64;
-	case kind::SIZE =>
+	};
+	const bits = (typesys::builtin(t).bytes * 8): u64;
+	if (bits == 64) {
 		return v;
 	};
+	const mask = (1u64 << bits) - 1;
+	let result = v & mask;
+	if (typesys::is_signed(t) && result > typesys::largest(t)) {
+		result |= ~mask;
+	};
+	return result;
 };
 
-// "a op b" pro operandy druhu k. Porovnání a logické operace dávají
+// "a op b" pro operandy typu t. Porovnání a logické operace dávají
 // 0 nebo 1.
 export fn binary(
 	op: ast::binop,
-	k: kind,
+	t: ast::builtin,
 	a: u64,
 	b: u64,
 ) (u64 | zero_division) = {
-	const signed = k == kind::INT;
+	const signed = typesys::is_signed(t);
 	const result: u64 = switch (op) {
 	case ast::binop::ADD =>
 		yield a + b;
@@ -43,12 +43,18 @@ export fn binary(
 		if (b == 0) {
 			return zero_division;
 		};
-		yield if (signed) ((a: i64) / (b: i64)): u64 else a / b;
+		// dělení -1 je negace; nejmenší hodnotu by jinak nešlo
+		// vydělit ani v překladači
+		yield if (signed && b == ~0u64) 0 - a
+			else if (signed) ((a: i64) / (b: i64)): u64
+			else a / b;
 	case ast::binop::MOD =>
 		if (b == 0) {
 			return zero_division;
 		};
-		yield if (signed) ((a: i64) % (b: i64)): u64 else a % b;
+		yield if (signed && b == ~0u64) 0u64
+			else if (signed) ((a: i64) % (b: i64)): u64
+			else a % b;
 	case ast::binop::EQ =>
 		yield flag(a == b);
 	case ast::binop::NE =>
@@ -66,16 +72,16 @@ export fn binary(
 	case ast::binop::LOR =>
 		yield a | b;
 	};
-	return truncate(k, result);
+	return truncate(t, result);
 };
 
 // "-a" nebo "!a". Adresu a dereferenci při překladu spočítat nelze.
-export fn unary(op: ast::unop, k: kind, a: u64) u64 = {
+export fn unary(op: ast::unop, t: ast::builtin, a: u64) u64 = {
 	switch (op) {
 	case ast::unop::NEG =>
-		return truncate(k, 0 - a);
+		return truncate(t, 0 - a);
 	case ast::unop::NOT =>
-		return truncate(k, a ^ 1);
+		return truncate(t, a ^ 1);
 	case ast::unop::ADDR, ast::unop::DEREF =>
 		abort("operaci s ukazatelem nelze spočítat při překladu");
 	};

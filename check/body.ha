@@ -151,7 +151,7 @@ fn check_initializer(
 	};
 	if (!is_scalar(t)) {
 		report(ctx, pos,
-			"zatím jen proměnné typu int, size, bool a ukazatele")?;
+			"zatím jen celočíselné proměnné, bool a ukazatele")?;
 		return;
 	};
 	return check_expr(ctx, init, t);
