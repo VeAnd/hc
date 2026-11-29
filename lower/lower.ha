@@ -1,5 +1,5 @@
 // Typovaný strom → IL.
-// Hodnotou výrazu typu struktura je adresa, na které struktura leží.
+// Hodnotou výrazu typu struktura nebo pole je adresa, na které leží.
 use ast;
 use check;
 use fmt;
@@ -7,6 +7,9 @@ use ir;
 use typesys;
 
 export type error = !str;
+
+// Větší struktury a pole kopíruje memmove(), menší řada čtení a zápisů.
+def INLINE_COPY: size = 64;
 
 // Kde na zásobníku leží lokální proměnná.
 type slot = struct {
@@ -126,6 +129,12 @@ fn lower_expr(
 		yield lower_field_address(bld, f)?;
 	case let s: check::struct_literal =>
 		yield lower_literal(bld, e.result, s)?;
+	case let a: check::element_address =>
+		yield lower_element_address(bld, a)?;
+	case let l: check::length_of =>
+		// počet je známý, adresa se počítá jen kvůli vedlejším účinkům
+		pointer_operand(bld, l.addr)?;
+		yield l.count;
 	case let c: check::if_expr =>
 		lower_if(bld, c)?;
 		yield void;
@@ -237,8 +246,8 @@ fn lower_cast(
 	c: check::cast,
 ) (u64 | ir::temp | error | nomem) = {
 	const value = operand(bld, c.operand)?;
-	if (is_struct(t)) {
-		// strukturu lze přetypovat jen na tentýž typ
+	if (is_aggregate(t)) {
+		// strukturu a pole lze přetypovat jen na tentýž typ
 		return value;
 	};
 	const from = c.operand.result;
@@ -400,15 +409,103 @@ fn add_offset(
 	return dest;
 };
 
-// Zkopíruje strukturu po kusech velkých jako její zarovnání, včetně
-// případné výplně mezi poli.
-fn copy_struct(
+// Adresa prvku pole. Index mimo meze ukončí program voláním abort().
+// Konstantní číslo už zkontroloval check/.
+fn lower_element_address(
+	bld: *builder,
+	a: check::element_address,
+) (ir::temp | error | nomem) = {
+	const base = pointer_operand(bld, a.base)?;
+	const index = match (operand(bld, a.index)?) {
+	case let n: u64 =>
+		return add_offset(bld, base, (n: size) * a.stride)?;
+	case let t: ir::temp =>
+		yield t;
+	};
+	// porovnává se vždy v 64 bitech, index je bez znaménka
+	let wide = index;
+	if (class_of(a.index.result)? == ir::class::W) {
+		wide = extend(bld, ir::class::L, 4, false, index)?;
+	};
+	check_bounds(bld, wide, a.count)?;
+
+	let scaled = wide;
+	if (a.stride != 1) {
+		scaled = new_temp(bld);
+		append(bld.insts, ir::binary {
+			dest = scaled,
+			class = ir::class::L,
+			op = ir::op::MUL,
+			left = wide,
+			right = a.stride: u64,
+		})?;
+	};
+	const dest = new_temp(bld);
+	append(bld.insts, ir::binary {
+		dest = dest,
+		class = ir::class::L,
+		op = ir::op::ADD,
+		left = base,
+		right = scaled,
+	})?;
+	return dest;
+};
+
+// Pokračuje, jen když je index menší než count.
+fn check_bounds(bld: *builder, index: ir::temp, count: u64) (void | nomem) = {
+	const inside = new_temp(bld);
+	append(bld.insts, ir::compare {
+		dest = inside,
+		operands = ir::class::L,
+		rel = ir::relation::ULT,
+		left = index,
+		right = count,
+	})?;
+	const ok_label = new_label(bld)?;
+	const fail_label = new_label(bld)?;
+	close_block(bld, ir::jnz {
+		cond = inside,
+		if_true = ok_label,
+		if_false = fail_label,
+	})?;
+
+	bld.label = fail_label;
+	append(bld.insts, ir::call {
+		symbol = "abort",
+		args = [],
+		result = void,
+	})?;
+	// abort() se nevrací, skok jen formálně ukončuje blok
+	close_block(bld, ir::jmp { target = ok_label })?;
+
+	bld.label = ok_label;
+};
+
+// Zkopíruje strukturu nebo pole. Malé hodnoty po kusech velkých jako
+// jejich zarovnání, včetně případné výplně mezi poli.
+fn copy_aggregate(
 	bld: *builder,
 	t: *typesys::_type,
 	from: ir::temp,
 	to: ir::temp,
 ) (void | error | nomem) = {
 	const shape = typesys::dealias(t).layout;
+	if (shape.bytes > INLINE_COPY) {
+		// zdroj a cíl mohou být tatáž proměnná, proto memmove
+		let args: []ir::arg = [];
+		append(args, ir::arg { class = ir::class::L, value = to })?;
+		append(args, ir::arg { class = ir::class::L, value = from })?;
+		append(args, ir::arg {
+			class = ir::class::L,
+			value = shape.bytes: u64,
+		})?;
+		append(bld.insts, ir::call {
+			symbol = "memmove",
+			args = args,
+			result = void,
+		})?;
+		return;
+	};
 	const class = if (shape.alignment == 8) ir::class::L else ir::class::W;
 	for (let off = 0z; off < shape.bytes; off += shape.alignment) {
 		const source = add_offset(bld, from, off)?;
@@ -471,8 +568,8 @@ fn load_value(
 	t: *typesys::_type,
 	addr: ir::temp,
 ) (ir::temp | error | nomem) = {
-	if (is_struct(t)) {
-		return addr; // strukturu zastupuje její adresa
+	if (is_aggregate(t)) {
+		return addr; // strukturu a pole zastupuje jejich adresa
 	};
 	const class = class_of(t)?;
 	const dest = new_temp(bld);
@@ -493,8 +590,8 @@ fn store_value(
 	value: (u64 | ir::temp),
 	addr: ir::temp,
 ) (void | error | nomem) = {
-	if (is_struct(t)) {
-		return copy_struct(bld, t, value as ir::temp, addr);
+	if (is_aggregate(t)) {
+		return copy_aggregate(bld, t, value as ir::temp, addr);
 	};
 	const class = class_of(t)?;
 	append(bld.insts, ir::store {
@@ -827,8 +924,11 @@ fn relation(op: ast::binop, unsigned: bool) ir::relation = {
 // Velikost hodnoty v paměti v bajtech.
 fn size_of(t: *typesys::_type) size = typesys::dealias(t).layout.bytes;
 
-fn is_struct(t: *typesys::_type) bool =
-	typesys::dealias(t).repr is typesys::struct_type;
+// Struktura nebo pole, tedy hodnota, která se nevejde do registru.
+fn is_aggregate(t: *typesys::_type) bool = {
+	const r = typesys::dealias(t).repr;
+	return r is typesys::struct_type || r is typesys::array_type;
+};
 
 // Celočíselný typ se znaménkem.
 fn is_signed(t: *typesys::_type) bool = {

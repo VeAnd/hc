@@ -239,6 +239,9 @@ fn type_ref(p: *parser) (*ast::_type | lex::error | nomem) = {
 	if (p.tok.kind == lex::kind::STRUCT) {
 		return struct_type(p);
 	};
+	if (p.tok.kind == lex::kind::LBRACKET) {
+		return array_type(p);
+	};
 	if (accept(p, lex::kind::STAR)?) {
 		const referent = type_ref(p)?;
 		return alloc(ast::_type {
@@ -248,6 +251,22 @@ fn type_ref(p: *parser) (*ast::_type | lex::error | nomem) = {
 	};
 	const id = ident(p)?;
 	return alloc(ast::_type { pos = pos, repr = named(id) })?;
+};
+
+// "[4]int"
+fn array_type(p: *parser) (*ast::_type | lex::error | nomem) = {
+	const pos = p.tok.pos;
+	want(p, lex::kind::LBRACKET, "očekávána '['")?;
+	if (p.tok.kind == lex::kind::RBRACKET) {
+		return fail(p, "slice zatím neumím, chybí délka pole");
+	};
+	const length = alloc(expr(p)?)?;
+	want(p, lex::kind::RBRACKET, "očekávána ']'")?;
+	const elem = type_ref(p)?;
+	return alloc(ast::_type {
+		pos = pos,
+		repr = ast::array_type { length = length, elem = elem },
+	})?;
 };
 
 // "struct { a: int, b: *s }"
@@ -469,7 +488,7 @@ fn unary(p: *parser) (ast::expr | lex::error | nomem) = {
 	};
 };
 
-// Volání a přístup k poli váží silněji než všechny operátory.
+// Volání, index a přístup k poli váží silněji než všechny operátory.
 fn postfix(p: *parser) (ast::expr | lex::error | nomem) = {
 	let result = primary(p)?;
 	for (true) {
@@ -483,6 +502,18 @@ fn postfix(p: *parser) (ast::expr | lex::error | nomem) = {
 				repr = ast::call {
 					callee = callee,
 					args = args,
+				},
+			};
+		case lex::kind::LBRACKET =>
+			const pos = advance(p)?.pos;
+			const index = alloc(expr(p)?)?;
+			want(p, lex::kind::RBRACKET, "očekávána ']'")?;
+			const object = alloc(result)?;
+			result = ast::expr {
+				pos = pos,
+				repr = ast::indexing {
+					object = object,
+					index = index,
 				},
 			};
 		case lex::kind::DOT =>
@@ -518,8 +549,8 @@ fn arguments(p: *parser) ([]*ast::expr | lex::error | nomem) = {
 	return args;
 };
 
-// Číslo, true, false, void, jméno, literál struktury, if, for, blok nebo
-// výraz v závorkách.
+// Číslo, true, false, void, jméno, literál struktury nebo pole, len, if,
+// for, blok nebo výraz v závorkách.
 fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	if (p.tok.kind == lex::kind::LBRACE) {
@@ -530,6 +561,12 @@ fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	};
 	if (p.tok.kind == lex::kind::FOR) {
 		return loop_expr(p);
+	};
+	if (p.tok.kind == lex::kind::LBRACKET) {
+		return array_literal(p);
+	};
+	if (p.tok.kind == lex::kind::LEN) {
+		return len_expr(p);
 	};
 	if (p.tok.kind == lex::kind::TRUE
 			|| p.tok.kind == lex::kind::FALSE) {
@@ -594,6 +631,41 @@ fn struct_literal(
 	return ast::expr {
 		pos = pos,
 		repr = ast::struct_literal { _type = t, fields = fields },
+	};
+};
+
+// "[1, 2, 3]". Za posledním prvkem smí být čárka.
+fn array_literal(p: *parser) (ast::expr | lex::error | nomem) = {
+	const pos = p.tok.pos;
+	want(p, lex::kind::LBRACKET, "očekávána '['")?;
+	let items: []*ast::expr = [];
+	for (true) {
+		const item = expr(p)?;
+		append(items, alloc(item)?)?;
+		if (!accept(p, lex::kind::COMMA)?) {
+			break;
+		};
+		if (p.tok.kind == lex::kind::RBRACKET) {
+			break;
+		};
+	};
+	want(p, lex::kind::RBRACKET, "očekávána ']'")?;
+	return ast::expr {
+		pos = pos,
+		repr = ast::array_literal { items = items },
+	};
+};
+
+// "len(x)"
+fn len_expr(p: *parser) (ast::expr | lex::error | nomem) = {
+	const pos = p.tok.pos;
+	want(p, lex::kind::LEN, "očekáváno 'len'")?;
+	want(p, lex::kind::LPAREN, "očekávána '('")?;
+	const operand = alloc(expr(p)?)?;
+	want(p, lex::kind::RPAREN, "očekávána ')'")?;
+	return ast::expr {
+		pos = pos,
+		repr = ast::len_expr { operand = operand },
 	};
 };
 

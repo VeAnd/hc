@@ -12,6 +12,7 @@ export type kind = enum {
 	FN,
 	FOR,
 	IF,
+	LEN,
 	LET,
 	RETURN,
 	STRUCT,
@@ -31,6 +32,7 @@ export type kind = enum {
 	GREATER, // >
 	GREATER_EQUAL, // >=
 	LBRACE, // {
+	LBRACKET, // [
 	LESS, // <
 	LESS_EQUAL, // <=
 	LPAREN, // (
@@ -43,6 +45,7 @@ export type kind = enum {
 	PLUS, // +
 	PLUS_EQUAL, // +=
 	RBRACE, // }
+	RBRACKET, // ]
 	RPAREN, // )
 	SEMICOLON, // ;
 	SLASH, // /

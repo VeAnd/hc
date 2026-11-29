@@ -69,6 +69,9 @@ run pointers 42
 run globals 42
 run integers 42
 run points 42
+run arrays 42
+# program ukončí abort(), shell hlásí 128 + číslo signálu
+run bounds 134
 
 reject answer6
 reject answer7
@@ -80,6 +83,7 @@ reject answer12
 reject division
 reject priklad
 reject structs
+reject indices
 
 if [ "$failed" -ne 0 ]; then
 	echo "neprošlo: $failed"

@@ -142,6 +142,8 @@ fn walk_type(
 		yield use_name(ctx, n.ident, t.pos, true, indirect)?;
 	case let st: ast::struct_type =>
 		yield walk_struct(ctx, st)?;
+	case let a: ast::array_type =>
+		yield walk_array(ctx, a)?;
 	case let ft: ast::func_type =>
 		yield walk_func(ctx, ft)?;
 	};

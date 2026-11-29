@@ -64,7 +64,22 @@ export type field_init = struct {
 	value: *expr,
 };
 
-// Literál struktury, pole v pořadí vyhodnocení
+// Adresa prvku pole: base + index * stride. Index je celé číslo bez
+// znaménka a musí být menší než count.
+export type element_address = struct {
+	base: *expr, // adresa pole
+	index: *expr,
+	stride: size, // velikost prvku
+	count: u64,
+};
+
+// "len(pole)": počet prvků. Adresa se vyhodnotí kvůli vedlejším účinkům.
+export type length_of = struct {
+	addr: *expr,
+	count: u64,
+};
+
+// Literál struktury nebo pole, položky v pořadí vyhodnocení
 export type struct_literal = struct {
 	fields: []field_init,
 };
@@ -120,7 +135,8 @@ export type expr = struct {
 	value: (u64 | bool | void | binary | block | return_expr | binding
 		| assign | access | call | if_expr | for_loop | break_stmt
 		| continue_stmt | unary | address | deref | indirect_assign
-		| cast | field_address | struct_literal),
+		| cast | field_address | struct_literal | element_address
+		| length_of),
 };
 
 export type func = struct {
@@ -159,6 +175,8 @@ fn check_func(
 	if (is_struct(result)) {
 		report(ctx, obj.decl.pos,
 			"strukturu zatím nelze vracet hodnotou")?;
+	} else if (is_array(result)) {
+		report(ctx, obj.decl.pos, "pole zatím nelze vracet hodnotou")?;
 	};
 
 	const prototype = f.prototype.repr as ast::func_type;
@@ -169,6 +187,8 @@ fn check_func(
 		if (is_struct(t)) {
 			report(ctx, p.pos,
 				"strukturu zatím předávejte ukazatelem")?;
+		} else if (is_array(t)) {
+			report(ctx, p.pos, "pole zatím předávejte ukazatelem")?;
 		} else if (!is_scalar(t) && !(typesys::dealias(t).repr
 				is typesys::invalid)) {
 			report(ctx, p.pos,
@@ -237,6 +257,12 @@ fn check_expr(
 		yield check_member(ctx, e.pos, m, expected)?;
 	case let l: ast::struct_literal =>
 		yield check_literal(ctx, e.pos, l, expected)?;
+	case let l: ast::array_literal =>
+		yield check_array_literal(ctx, e.pos, l, expected)?;
+	case let i: ast::indexing =>
+		yield check_index(ctx, e.pos, i, expected)?;
+	case let l: ast::len_expr =>
+		yield check_len(ctx, e.pos, l.operand, expected)?;
 	case =>
 		report(ctx, e.pos, "tento výraz jako hodnotu zatím neumím")?;
 		yield void;
@@ -411,8 +437,9 @@ fn check_cast(
 	case let t: *typesys::_type =>
 		yield t;
 	case void =>
-		// samotné konstanty dostanou rovnou cílový typ
-		yield if (is_integer(target)) target
+		// samotné konstanty a literály pole dostanou rovnou cílový typ
+		yield if (is_integer(target)
+				|| c.operand.repr is ast::array_literal) target
 			else typesys::lookup_builtin(&ctx.store,
 				ast::builtin::INT)?;
 	};
@@ -442,7 +469,10 @@ fn check_cast(
 	})?;
 };
 
-// "&x" a "&a.x": adresa proměnné nebo pole.
+def ADDRESS_OPERAND: str =
+	"adresu lze vzít jen od proměnné, pole struktury nebo prvku pole";
+
+// "&x", "&s.x" a "&a[i]": adresa proměnné, pole struktury nebo prvku.
 fn check_address(
 	ctx: *context,
 	pos: source::pos,
@@ -456,13 +486,14 @@ fn check_address(
 		case let v: *variable =>
 			found = variable_place(ctx, pos, v)?;
 		case null =>
-			report(ctx, pos,
-				"adresu lze vzít jen od proměnné nebo pole")?;
+			report(ctx, pos, ADDRESS_OPERAND)?;
 		};
 	case let m: ast::member =>
 		found = field_place(ctx, e.pos, m)?;
+	case let i: ast::indexing =>
+		found = index_place(ctx, e.pos, i)?;
 	case =>
-		report(ctx, pos, "adresu lze vzít jen od proměnné nebo pole")?;
+		report(ctx, pos, ADDRESS_OPERAND)?;
 	};
 	const location = match (found) {
 	case let l: place =>
@@ -550,7 +581,7 @@ fn check_pointer(
 	};
 	if (!is_storable(referent)) {
 		report(ctx, pos,
-			"přes ukazatel zatím jen čísla, bool, ukazatele a struktury")?;
+			"přes ukazatel zatím jen čísla, bool, ukazatele, struktury a pole")?;
 		return;
 	};
 	return check_expr(ctx, e, t);
@@ -630,6 +661,10 @@ fn infer(
 		return infer_type(ctx, l._type);
 	case let m: ast::member =>
 		return infer_member(ctx, m);
+	case let i: ast::indexing =>
+		return infer_index(ctx, i);
+	case ast::len_expr =>
+		return typesys::lookup_builtin(&ctx.store, ast::builtin::SIZE)?;
 	case let u: ast::unary =>
 		switch (u.op) {
 		case ast::unop::NEG, ast::unop::NOT =>
@@ -688,13 +723,22 @@ fn infer_address(
 			return;
 		};
 	case ast::member =>
-		match (infer(ctx, e)?) {
-		case let t: *typesys::_type =>
-			return typesys::lookup_pointer(&ctx.store, t)?;
-		case void =>
-			return;
-		};
+		return infer_pointer_to(ctx, e);
+	case ast::indexing =>
+		return infer_pointer_to(ctx, e);
 	case =>
+		return;
+	};
+};
+
+fn infer_pointer_to(
+	ctx: *context,
+	e: *ast::expr,
+) (*typesys::_type | void | nomem) = {
+	match (infer(ctx, e)?) {
+	case let t: *typesys::_type =>
+		return typesys::lookup_pointer(&ctx.store, t)?;
+	case void =>
 		return;
 	};
 };

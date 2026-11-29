@@ -16,6 +16,11 @@ export type struct_type = struct {
 	fields: []field,
 };
 
+export type array_type = struct {
+	elem: *_type,
+	length: size, // počet prvků
+};
+
 // Pojmenovaný typ. underlying je null, dokud není dokončený.
 export type alias_type = struct {
 	name: str,
@@ -31,8 +36,8 @@ export type func_type = struct {
 // Zástupný typ po chybě.
 export type invalid = void;
 
-export type repr = (ast::builtin | pointer_type | struct_type | alias_type
-	| func_type | invalid);
+export type repr = (ast::builtin | pointer_type | struct_type | array_type
+	| alias_type | func_type | invalid);
 
 export type _type = struct {
 	layout: layout,
@@ -96,6 +101,29 @@ export fn lookup_struct(s: *store, fields: []field) (*_type | nomem) = {
 	};
 	finish_struct(&shape);
 	return add(s, shape, struct_type { fields = fields });
+};
+
+// Typ prvku musí být dokončený. Prvky leží těsně za sebou, velikost typu
+// už zahrnuje jeho koncové zarovnání.
+export fn lookup_array(
+	s: *store,
+	elem: *_type,
+	length: size,
+) (*_type | nomem) = {
+	for (let t .. s.types) {
+		match (t.repr) {
+		case let other: array_type =>
+			if (other.elem == elem && other.length == length) {
+				return t;
+			};
+		case => void;
+		};
+	};
+	const shape = layout {
+		bytes = elem.layout.bytes * length,
+		alignment = elem.layout.alignment,
+	};
+	return add(s, shape, array_type { elem = elem, length = length });
 };
 
 // Funkce sama nemá velikost. Přebírá vlastnictví params.

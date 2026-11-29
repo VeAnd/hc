@@ -41,19 +41,11 @@ fn field_place(
 	pos: source::pos,
 	m: ast::member,
 ) (place | void | nomem) = {
-	const t = match (infer(ctx, m.object)?) {
+	const t = match (object_type(ctx, pos, m.object,
+			"pole má jen struktura")?) {
 	case let t: *typesys::_type =>
 		yield t;
 	case void =>
-		// kontrola proti int ohlásí příčinu, např. neznámou proměnnou
-		const int_type = typesys::lookup_builtin(&ctx.store,
-			ast::builtin::INT)?;
-		if (check_expr(ctx, m.object, int_type)? is *expr) {
-			report(ctx, pos, "pole má jen struktura")?;
-		};
-		return;
-	};
-	if (typesys::dealias(t).repr is typesys::invalid) {
 		return;
 	};
 	const target = strip_pointers(t);
@@ -79,39 +71,11 @@ fn field_place(
 		return;
 	};
 
-	let is_const = false;
-	let base: nullable *expr = null;
-	if (is_pointer(t)) {
-		let value = match (check_expr(ctx, m.object, t)?) {
-		case let x: *expr =>
-			yield x;
-		case void =>
-			return;
-		};
-		// dokud hodnota neukazuje přímo na strukturu
-		for (true) {
-			const referent = referent_of(value.result)
-				as *typesys::_type;
-			if (!is_pointer(referent)) {
-				break;
-			};
-			value = alloc(expr {
-				pos = pos,
-				result = referent,
-				terminates = false,
-				value = deref { operand = value },
-			})?;
-		};
-		base = value;
-	} else {
-		const outer = match (check_place(ctx, m.object)?) {
-		case let l: place =>
-			yield l;
-		case void =>
-			return;
-		};
-		base = outer.addr;
-		is_const = outer.is_const;
+	const base = match (object_place(ctx, pos, m.object, t)?) {
+	case let l: place =>
+		yield l;
+	case void =>
+		return;
 	};
 
 	const addr_type = typesys::lookup_pointer(&ctx.store, found._type)?;
@@ -119,12 +83,69 @@ fn field_place(
 		pos = pos,
 		result = addr_type,
 		terminates = false,
-		value = field_address { base = base as *expr, off = found.off },
+		value = field_address { base = base.addr, off = found.off },
 	})?;
-	return place { addr = addr, is_const = is_const };
+	return place { addr = addr, is_const = base.is_const };
 };
 
-// Místo výrazu: proměnná, "*p" nebo pole.
+// Typ objektu před ".", "[" nebo uvnitř "len". Pokud ho nelze určit,
+// ohlásí příčinu; msg je hlášení pro hodnotu nevhodného druhu.
+fn object_type(
+	ctx: *context,
+	pos: source::pos,
+	object: *ast::expr,
+	msg: str,
+) (*typesys::_type | void | nomem) = {
+	match (infer(ctx, object)?) {
+	case let t: *typesys::_type =>
+		if (typesys::dealias(t).repr is typesys::invalid) {
+			return;
+		};
+		return t;
+	case void =>
+		// kontrola proti int ohlásí příčinu, např. neznámou proměnnou
+		const int_type = typesys::lookup_builtin(&ctx.store,
+			ast::builtin::INT)?;
+		if (check_expr(ctx, object, int_type)? is *expr) {
+			report(ctx, pos, msg)?;
+		};
+		return;
+	};
+};
+
+// Místo struktury nebo pole typu t. Je-li objekt ukazatel, dereferencuje
+// se, dokud neukazuje přímo na ni.
+fn object_place(
+	ctx: *context,
+	pos: source::pos,
+	object: *ast::expr,
+	t: *typesys::_type,
+) (place | void | nomem) = {
+	if (!is_pointer(t)) {
+		return check_place(ctx, object);
+	};
+	let value = match (check_expr(ctx, object, t)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	for (true) {
+		const referent = referent_of(value.result) as *typesys::_type;
+		if (!is_pointer(referent)) {
+			break;
+		};
+		value = alloc(expr {
+			pos = pos,
+			result = referent,
+			terminates = false,
+			value = deref { operand = value },
+		})?;
+	};
+	return place { addr = value, is_const = false };
+};
+
+// Místo výrazu: proměnná, "*p", pole struktury nebo prvek pole.
 fn check_place(
 	ctx: *context,
 	e: *ast::expr,
@@ -149,10 +170,12 @@ fn check_place(
 		};
 	case let m: ast::member =>
 		return field_place(ctx, e.pos, m);
+	case let i: ast::indexing =>
+		return index_place(ctx, e.pos, i);
 	case => void;
 	};
 	report(ctx, e.pos,
-		"k poli lze přistoupit jen přes proměnnou nebo ukazatel")?;
+		"k poli a prvku lze přistoupit jen přes proměnnou nebo ukazatel")?;
 	return;
 };
 
@@ -295,7 +318,8 @@ fn find_field(t: *typesys::_type, name: str) nullable *typesys::field = {
 fn is_struct(t: *typesys::_type) bool =
 	typesys::dealias(t).repr is typesys::struct_type;
 
-// Typy, které umíme mít v proměnné: skaláry a struktury z nich složené.
+// Typy, které umíme mít v proměnné: skaláry a struktury a pole z nich
+// složené.
 // Neplatný typ projde, chyba už byla ohlášena.
 fn is_storable(t: *typesys::_type) bool = {
 	match (typesys::dealias(t).repr) {
@@ -306,6 +330,8 @@ fn is_storable(t: *typesys::_type) bool = {
 			};
 		};
 		return true;
+	case let a: typesys::array_type =>
+		return is_storable(a.elem);
 	case typesys::invalid =>
 		return true;
 	case =>

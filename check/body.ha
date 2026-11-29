@@ -151,7 +151,7 @@ fn check_initializer(
 	};
 	if (!is_storable(t)) {
 		report(ctx, pos,
-			"zatím jen proměnné z čísel, bool, ukazatelů a struktur")?;
+			"zatím jen proměnné z čísel, bool, ukazatelů, struktur a polí")?;
 		return;
 	};
 	return check_expr(ctx, init, t);
@@ -170,8 +170,10 @@ fn check_assign(
 		if (u.op == ast::unop::DEREF) {
 			return check_indirect_assign(ctx, pos, a, u.operand);
 		};
-	case let m: ast::member =>
-		return check_field_assign(ctx, pos, a, m);
+	case ast::member =>
+		return check_element_assign(ctx, pos, a);
+	case ast::indexing =>
+		return check_element_assign(ctx, pos, a);
 	case => void;
 	};
 	const target = match (found) {
@@ -179,7 +181,7 @@ fn check_assign(
 		yield l;
 	case null =>
 		report(ctx, pos,
-			"přiřadit lze jen do proměnné, pole nebo přes ukazatel")?;
+			"přiřadit lze jen do proměnné, pole struktury, prvku pole nebo přes ukazatel")?;
 		return;
 	};
 	if (target.is_const) {
@@ -230,14 +232,13 @@ fn check_indirect_assign(
 	return check_store(ctx, pos, a, addr);
 };
 
-// "a.x = v" a "a.x op= v"
-fn check_field_assign(
+// "s.x = v" a "a[i] = v", také s "op="
+fn check_element_assign(
 	ctx: *context,
 	pos: source::pos,
 	a: ast::assign,
-	m: ast::member,
 ) (*expr | void | nomem) = {
-	const location = match (field_place(ctx, a.target.pos, m)?) {
+	const location = match (check_place(ctx, a.target)?) {
 	case let l: place =>
 		yield l;
 	case void =>

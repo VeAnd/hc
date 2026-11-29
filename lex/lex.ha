@@ -82,6 +82,10 @@ export fn next(l: *lexer) (token | error) = {
 		yield kind::OR_OR;
 	case '{' =>
 		yield kind::LBRACE;
+	case '[' =>
+		yield kind::LBRACKET;
+	case ']' =>
+		yield kind::RBRACKET;
 	case '(' =>
 		yield kind::LPAREN;
 	case ')' =>
@@ -195,6 +199,8 @@ fn keyword(word: str) kind = {
 		yield kind::FOR;
 	case "if" =>
 		yield kind::IF;
+	case "len" =>
+		yield kind::LEN;
 	case "let" =>
 		yield kind::LET;
 	case "return" =>

@@ -101,3 +101,15 @@ use strings;
 		assert(next(&l)!.kind == want);
 	};
 };
+
+@test fn brackets_and_len() void = {
+	let l = init(strings::toutf8("[4]int len(a[i])"), 0);
+	const expected = [
+		kind::LBRACKET, kind::NUMBER, kind::RBRACKET, kind::IDENT,
+		kind::LEN, kind::LPAREN, kind::IDENT, kind::LBRACKET,
+		kind::IDENT, kind::RBRACKET, kind::RPAREN, kind::EOF,
+	];
+	for (let want .. expected) {
+		assert(next(&l)!.kind == want);
+	};
+};

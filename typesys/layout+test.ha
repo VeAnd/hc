@@ -19,3 +19,15 @@ use ast;
 	assert(!is_signed(ast::builtin::UINT));
 	assert(!is_integer(ast::builtin::BOOL));
 };
+
+@test fn array_layout() void = {
+	let s = store { ... };
+	defer finish(&s);
+	const narrow = lookup_builtin(&s, ast::builtin::U8)!;
+	const wide = lookup_builtin(&s, ast::builtin::INT)!;
+	const a = lookup_array(&s, wide, 3)!;
+	assert(a.layout.bytes == 12 && a.layout.alignment == 4);
+	assert(lookup_array(&s, wide, 3)! == a);
+	assert(lookup_array(&s, wide, 4)! != a);
+	assert(lookup_array(&s, narrow, 3)!.layout.bytes == 3);
+};

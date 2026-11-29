@@ -49,6 +49,12 @@ export type struct_type = struct {
 	fields: []field,
 };
 
+// "[length]elem", délka je konstantní výraz
+export type array_type = struct {
+	length: *expr,
+	elem: *_type,
+};
+
 export type param = struct {
 	pos: source::pos,
 	name: str,
@@ -62,7 +68,8 @@ export type func_type = struct {
 
 export type _type = struct {
 	pos: source::pos,
-	repr: (builtin | name | pointer | struct_type | func_type),
+	repr: (builtin | name | pointer | struct_type | func_type
+		| array_type),
 };
 
 export type void_literal = void;
@@ -139,6 +146,22 @@ export type struct_literal = struct {
 	fields: []field_value,
 };
 
+// "[1, 2, 3]"
+export type array_literal = struct {
+	items: []*expr,
+};
+
+// "object[index]"
+export type indexing = struct {
+	object: *expr,
+	index: *expr,
+};
+
+// "len(operand)"
+export type len_expr = struct {
+	operand: *expr,
+};
+
 export type block = struct {
 	exprs: []*expr,
 };
@@ -188,7 +211,8 @@ export type expr = struct {
 	pos: source::pos, // u operátoru jeho pozice
 	repr: (u64 | bool | name | void_literal | binary | block | return_expr
 		| binding | assign | call | if_expr | for_loop | break_stmt
-		| continue_stmt | unary | cast | member | struct_literal),
+		| continue_stmt | unary | cast | member | struct_literal
+		| array_literal | indexing | len_expr),
 };
 
 export type decl_const = struct {
