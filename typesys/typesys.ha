@@ -12,6 +12,12 @@ export fn unknown() layout = layout { bytes = 0, alignment = 1 };
 
 export fn pointer() layout = layout { bytes = 8, alignment = 8 };
 
+// Slice leží v paměti jako ukazatel na data, délka a kapacita.
+export def SLICE_LENGTH: size = 8;
+export def SLICE_CAPACITY: size = 16;
+
+export fn slice() layout = layout { bytes = 24, alignment = 8 };
+
 export fn builtin(b: ast::builtin) layout = {
 	return switch (b) {
 	case ast::builtin::BOOL, ast::builtin::I8, ast::builtin::U8 =>

@@ -1,4 +1,4 @@
-// Pole: typ "[N]T", literály, indexování a "len".
+// Pole: typ "[N]T", literály, indexování a "len". Slicy jsou v slice.ha.
 use ast;
 use source;
 use typesys;
@@ -69,17 +69,22 @@ fn array_length(ctx: *context, e: *ast::expr) (u64 | void | nomem) = {
 	return n;
 };
 
-// Popis pole, na které vede typ t, případně přes ukazatele.
-fn array_of(t: *typesys::_type) (typesys::array_type | void) = {
+// Popis pole nebo slicu, na který vede typ t, případně přes ukazatele.
+fn sequence_of(
+	t: *typesys::_type,
+) (typesys::array_type | typesys::slice_type | void) = {
 	match (typesys::dealias(strip_pointers(t)).repr) {
 	case let a: typesys::array_type =>
 		return a;
+	case let s: typesys::slice_type =>
+		return s;
 	case =>
 		return;
 	};
 };
 
-// "[1, 2, 3]": počet prvků musí odpovídat délce pole.
+// "[1, 2, 3]": počet prvků musí odpovídat délce pole. "[]" je i prázdný
+// slice.
 fn check_array_literal(
 	ctx: *context,
 	pos: source::pos,
@@ -89,6 +94,13 @@ fn check_array_literal(
 	const array = match (typesys::dealias(expected).repr) {
 	case let a: typesys::array_type =>
 		yield a;
+	case typesys::slice_type =>
+		if (len(l.items) != 0) {
+			report(ctx, pos,
+				"literál pole nelze použít jako slice")?;
+			return;
+		};
+		return empty_slice(ctx, pos, expected)?;
 	case =>
 		report(ctx, pos, "hodnota neodpovídá typu")?;
 		return;
@@ -148,33 +160,39 @@ fn check_index(
 	})?;
 };
 
-// Místo prvku. Objekt je pole, nebo ukazatel na ně.
+// Místo prvku. Objekt je pole, slice, nebo ukazatel na ně.
 fn index_place(
 	ctx: *context,
 	pos: source::pos,
 	i: ast::indexing,
 ) (place | void | nomem) = {
 	const t = match (object_type(ctx, pos, i.object,
-			"indexovat lze jen pole")?) {
+			"indexovat lze jen pole a slicy")?) {
 	case let t: *typesys::_type =>
 		yield t;
 	case void =>
 		return;
 	};
-	const array = match (array_of(t)) {
+	let count: (u64 | void) = void; // void: slice
+	let elem: nullable *typesys::_type = null;
+	match (sequence_of(t)) {
 	case let a: typesys::array_type =>
-		yield a;
+		count = a.length: u64;
+		elem = a.elem;
+	case let s: typesys::slice_type =>
+		elem = s.elem;
 	case void =>
 		if (!(typesys::dealias(strip_pointers(t)).repr
 				is typesys::invalid)) {
-			report(ctx, pos, "indexovat lze jen pole")?;
+			report(ctx, pos, "indexovat lze jen pole a slicy")?;
 		};
 		return;
 	};
-	if (typesys::dealias(array.elem).repr is typesys::invalid) {
+	const elem = elem as *typesys::_type;
+	if (typesys::dealias(elem).repr is typesys::invalid) {
 		return;
 	};
-	if (!is_storable(array.elem)) {
+	if (!has_value(elem)) {
 		report(ctx, pos, "prvek tohoto typu zatím neumím")?;
 		return;
 	};
@@ -184,39 +202,90 @@ fn index_place(
 	case void =>
 		return;
 	};
-	const index = match (check_array_index(ctx, i.index,
-			array.length: u64)?) {
+	const index = match (check_array_index(ctx, i.index, count,
+			elem.layout.bytes)?) {
 	case let x: *expr =>
 		yield x;
 	case void =>
 		return;
 	};
 
-	const addr_type = typesys::lookup_pointer(&ctx.store, array.elem)?;
-	const addr = alloc(expr {
+	const addr_type = typesys::lookup_pointer(&ctx.store, elem)?;
+	let addr = alloc(expr {
 		pos = pos,
 		result = addr_type,
 		terminates = false,
-		value = element_address {
-			base = base.addr,
+		value = slice_element {
+			slice = base.addr,
 			index = index,
-			stride = array.elem.layout.bytes,
-			count = array.length: u64,
+			stride = elem.layout.bytes,
 		},
 	})?;
-	return place {
-		addr = addr,
-		is_const = base.is_const,
-		temporary = base.temporary,
+	match (count) {
+	case let n: u64 =>
+		addr.value = element_address {
+			base = base.addr,
+			index = index,
+			stride = elem.layout.bytes,
+			count = n,
+		};
+		return place {
+			addr = addr,
+			is_const = base.is_const,
+			temporary = base.temporary,
+		};
+	case void =>
+		// prvky slicu leží jinde, konstantní je jen slice sám
+		return place {
+			addr = addr,
+			is_const = false,
+			temporary = false,
+		};
 	};
 };
 
-// Index: celé číslo bez znaménka, samotná konstanta má typ size.
-// Konstantní index mimo meze je chyba už při překladu.
+// Prvek, který umíme číst a zapisovat.
+fn has_value(elem: *typesys::_type) bool =
+	is_storable(elem) && elem.layout.bytes != 0;
+
+// Konstantní index mimo meze pole je chyba už při překladu. U slicu
+// (count je void) délku známe až za běhu, ale prvek dál než ARRAY_LIMIT
+// bajtů od začátku nepřijmeme (jeho posun by se nevešel do instrukce).
 fn check_array_index(
 	ctx: *context,
 	e: *ast::expr,
-	count: u64,
+	count: (u64 | void),
+	stride: size,
+) (*expr | void | nomem) = {
+	const index = match (check_unsigned(ctx, e)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	match (constant_value(index)) {
+	case let n: u64 =>
+		match (count) {
+		case let c: u64 =>
+			if (n >= c) {
+				report(ctx, e.pos, "index je mimo meze pole")?;
+				return;
+			};
+		case void =>
+			if (n > ARRAY_LIMIT / (stride: u64)) {
+				report(ctx, e.pos, "index je příliš velký")?;
+				return;
+			};
+		};
+	case void => void;
+	};
+	return index;
+};
+
+// Celé číslo bez znaménka, samotná konstanta má typ size.
+fn check_unsigned(
+	ctx: *context,
+	e: *ast::expr,
 ) (*expr | void | nomem) = {
 	let t = typesys::lookup_builtin(&ctx.store, ast::builtin::SIZE)?;
 	match (infer(ctx, e)?) {
@@ -231,24 +300,10 @@ fn check_array_index(
 		};
 	case void => void;
 	};
-	const index = match (check_expr(ctx, e, t)?) {
-	case let x: *expr =>
-		yield x;
-	case void =>
-		return;
-	};
-	match (constant_value(index)) {
-	case let n: u64 =>
-		if (n >= count) {
-			report(ctx, e.pos, "index je mimo meze pole")?;
-			return;
-		};
-	case void => void;
-	};
-	return index;
+	return check_expr(ctx, e, t);
 };
 
-// "len(pole)" nebo "len(ukazatel na pole)", výsledek má typ size.
+// "len(x)" pro pole, slice nebo ukazatel na ně, výsledek má typ size.
 fn check_len(
 	ctx: *context,
 	pos: source::pos,
@@ -256,17 +311,19 @@ fn check_len(
 	expected: *typesys::_type,
 ) (*expr | void | nomem) = {
 	const t = match (object_type(ctx, pos, operand,
-			"len zatím funguje jen pro pole")?) {
+			"len zatím funguje jen pro pole a slicy")?) {
 	case let t: *typesys::_type =>
 		yield t;
 	case void =>
 		return;
 	};
-	const array = match (array_of(t)) {
+	const kind = match (sequence_of(t)) {
 	case let a: typesys::array_type =>
 		yield a;
+	case let s: typesys::slice_type =>
+		yield s;
 	case void =>
-		report(ctx, pos, "len zatím funguje jen pro pole")?;
+		report(ctx, pos, "len zatím funguje jen pro pole a slicy")?;
 		return;
 	};
 	const location = match (object_place(ctx, pos, operand, t)?) {
@@ -275,20 +332,43 @@ fn check_len(
 	case void =>
 		return;
 	};
-	if (expected != typesys::lookup_builtin(&ctx.store,
-			ast::builtin::SIZE)?) {
+	const size_type = typesys::lookup_builtin(&ctx.store,
+		ast::builtin::SIZE)?;
+	if (expected != size_type) {
 		report(ctx, pos, "výsledek len má typ size")?;
 		return;
 	};
-	return alloc(expr {
-		pos = pos,
-		result = expected,
-		terminates = false,
-		value = length_of {
-			addr = location.addr,
-			count = array.length: u64,
-		},
-	})?;
+	match (kind) {
+	case let a: typesys::array_type =>
+		return alloc(expr {
+			pos = pos,
+			result = expected,
+			terminates = false,
+			value = length_of {
+				addr = location.addr,
+				count = a.length: u64,
+			},
+		})?;
+	case typesys::slice_type =>
+		// délka se čte přímo ze slicu
+		const addr_type = typesys::lookup_pointer(&ctx.store,
+			size_type)?;
+		const addr = alloc(expr {
+			pos = pos,
+			result = addr_type,
+			terminates = false,
+			value = field_address {
+				base = location.addr,
+				off = typesys::SLICE_LENGTH,
+			},
+		})?;
+		return alloc(expr {
+			pos = pos,
+			result = expected,
+			terminates = false,
+			value = deref { operand = addr },
+		})?;
+	};
 };
 
 // Typ prvku pro infer.
@@ -302,9 +382,11 @@ fn infer_index(
 	case void =>
 		return;
 	};
-	match (array_of(t)) {
+	match (sequence_of(t)) {
 	case let a: typesys::array_type =>
 		return a.elem;
+	case let s: typesys::slice_type =>
+		return s.elem;
 	case void =>
 		return;
 	};

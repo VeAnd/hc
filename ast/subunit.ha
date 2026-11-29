@@ -55,6 +55,11 @@ export type array_type = struct {
 	elem: *_type,
 };
 
+// "[]elem"
+export type slice_type = struct {
+	elem: *_type,
+};
+
 export type param = struct {
 	pos: source::pos,
 	name: str,
@@ -69,7 +74,7 @@ export type func_type = struct {
 export type _type = struct {
 	pos: source::pos,
 	repr: (builtin | name | pointer | struct_type | func_type
-		| array_type),
+		| array_type | slice_type),
 };
 
 export type void_literal = void;
@@ -157,6 +162,13 @@ export type indexing = struct {
 	index: *expr,
 };
 
+// "object[start..end]", obě meze lze vynechat
+export type slicing = struct {
+	object: *expr,
+	start: nullable *expr,
+	end: nullable *expr,
+};
+
 // "len(operand)"
 export type len_expr = struct {
 	operand: *expr,
@@ -212,7 +224,7 @@ export type expr = struct {
 	repr: (u64 | bool | name | void_literal | binary | block | return_expr
 		| binding | assign | call | if_expr | for_loop | break_stmt
 		| continue_stmt | unary | cast | member | struct_literal
-		| array_literal | indexing | len_expr),
+		| array_literal | indexing | len_expr | slicing),
 };
 
 export type decl_const = struct {

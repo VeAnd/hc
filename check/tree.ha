@@ -73,13 +73,30 @@ export type element_address = struct {
 	count: u64,
 };
 
+// Adresa prvku slicu. Index musí být menší než délka slicu.
+export type slice_element = struct {
+	slice: *expr, // adresa slicu
+	index: *expr,
+	stride: size, // velikost prvku
+};
+
+// "x[start..end]": nový slice nad prvky pole nebo slicu.
+// Platí start <= end <= délka x.
+export type subslice = struct {
+	base: *expr, // adresa pole nebo slicu
+	count: (u64 | void), // počet prvků pole, void: base je slice
+	start: nullable *expr, // null: od začátku
+	end: nullable *expr, // null: do konce
+	stride: size,
+};
+
 // "len(pole)": počet prvků. Adresa se vyhodnotí kvůli vedlejším účinkům.
 export type length_of = struct {
 	addr: *expr,
 	count: u64,
 };
 
-// Adresa výsledku volání, který je struktura nebo pole.
+// Adresa dočasné hodnoty: výsledku volání nebo řezu.
 export type temporary_address = struct {
 	value: *expr,
 };
@@ -141,7 +158,7 @@ export type expr = struct {
 		| assign | access | call | if_expr | for_loop | break_stmt
 		| continue_stmt | unary | address | deref | indirect_assign
 		| cast | field_address | struct_literal | element_address
-		| length_of | temporary_address),
+		| length_of | temporary_address | slice_element | subslice),
 };
 
 export type func = struct {
@@ -189,7 +206,7 @@ fn check_func(
 		const t = signature.params[i];
 		if (!is_storable(t)) {
 			report(ctx, p.pos,
-				"zatím jen parametry z čísel, bool, ukazatelů, struktur a polí")?;
+				"parametr tohoto typu zatím neumím")?;
 		};
 		const target = alloc(variable {
 			name = p.name,
@@ -258,6 +275,8 @@ fn check_expr(
 		yield check_array_literal(ctx, e.pos, l, expected)?;
 	case let i: ast::indexing =>
 		yield check_index(ctx, e.pos, i, expected)?;
+	case let s: ast::slicing =>
+		yield check_slicing_value(ctx, e.pos, s, expected)?;
 	case let l: ast::len_expr =>
 		yield check_len(ctx, e.pos, l.operand, expected)?;
 	case =>
@@ -582,7 +601,7 @@ fn check_pointer(
 	};
 	if (!is_storable(referent)) {
 		report(ctx, pos,
-			"přes ukazatel zatím jen čísla, bool, ukazatele, struktury a pole")?;
+			"přes ukazatel zatím jen čísla, bool, ukazatele, struktury, pole a slicy")?;
 		return;
 	};
 	return check_expr(ctx, e, t);
@@ -664,6 +683,8 @@ fn infer(
 		return infer_member(ctx, m);
 	case let i: ast::indexing =>
 		return infer_index(ctx, i);
+	case let s: ast::slicing =>
+		return infer_slicing(ctx, s);
 	case ast::len_expr =>
 		return typesys::lookup_builtin(&ctx.store, ast::builtin::SIZE)?;
 	case let u: ast::unary =>

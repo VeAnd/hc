@@ -21,6 +21,10 @@ export type array_type = struct {
 	length: size, // počet prvků
 };
 
+export type slice_type = struct {
+	elem: *_type,
+};
+
 // Pojmenovaný typ. underlying je null, dokud není dokončený.
 export type alias_type = struct {
 	name: str,
@@ -37,7 +41,7 @@ export type func_type = struct {
 export type invalid = void;
 
 export type repr = (ast::builtin | pointer_type | struct_type | array_type
-	| alias_type | func_type | invalid);
+	| slice_type | alias_type | func_type | invalid);
 
 export type _type = struct {
 	layout: layout,
@@ -124,6 +128,20 @@ export fn lookup_array(
 		alignment = elem.layout.alignment,
 	};
 	return add(s, shape, array_type { elem = elem, length = length });
+};
+
+// Rozložení slicu na prvku nezávisí, typ prvku nemusí být dokončený.
+export fn lookup_slice(s: *store, elem: *_type) (*_type | nomem) = {
+	for (let t .. s.types) {
+		match (t.repr) {
+		case let other: slice_type =>
+			if (other.elem == elem) {
+				return t;
+			};
+		case => void;
+		};
+	};
+	return add(s, slice(), slice_type { elem = elem });
 };
 
 // Funkce sama nemá velikost. Přebírá vlastnictví params.

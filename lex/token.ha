@@ -26,6 +26,7 @@ export type kind = enum {
 	COMMA, // ,
 	DOT, // .
 	DOUBLE_COLON, // ::
+	DOUBLE_DOT, // ..
 	EQUAL, // =
 	EQUAL_EQUAL, // ==
 	EXCLAMATION, // !

@@ -151,7 +151,7 @@ fn check_initializer(
 	};
 	if (!is_storable(t)) {
 		report(ctx, pos,
-			"zatím jen proměnné z čísel, bool, ukazatelů, struktur a polí")?;
+			"proměnnou tohoto typu zatím neumím")?;
 		return;
 	};
 	return check_expr(ctx, init, t);

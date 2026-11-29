@@ -1,5 +1,5 @@
 // Typovaný strom → IL.
-// Hodnotou výrazu typu struktura nebo pole je adresa, na které leží.
+// Hodnotou výrazu typu struktura, pole nebo slice je adresa, na které leží.
 use ast;
 use check;
 use fmt;
@@ -127,6 +127,10 @@ fn lower_expr(
 		yield lower_literal(bld, e.result, s)?;
 	case let a: check::element_address =>
 		yield lower_element_address(bld, a)?;
+	case let a: check::slice_element =>
+		yield lower_slice_element(bld, a)?;
+	case let s: check::subslice =>
+		yield lower_subslice(bld, e.result, s)?;
 	case let t: check::temporary_address =>
 		// hodnotou volání s takovým výsledkem je už adresa
 		yield operand(bld, t.value)?;
@@ -415,28 +419,124 @@ fn lower_element_address(
 	a: check::element_address,
 ) (ir::temp | error | nomem) = {
 	const base = pointer_operand(bld, a.base)?;
-	const index = match (operand(bld, a.index)?) {
+	const index = wide_operand(bld, a.index)?;
+	match (index) {
+	case let t: ir::temp =>
+		check_bounds(bld, t, ir::relation::ULT, a.count)?;
+	case u64 => void;
+	};
+	return element_offset(bld, base, index, a.stride)?;
+};
+
+// Adresa prvku slicu. Délka je známá až za běhu, kontroluje se vždy.
+fn lower_slice_element(
+	bld: *builder,
+	a: check::slice_element,
+) (ir::temp | error | nomem) = {
+	const addr = pointer_operand(bld, a.slice)?;
+	// slice se čte až po indexu, který ho může změnit
+	const index = wide_operand(bld, a.index)?;
+	const data = load_word(bld, addr, 0)?;
+	const length = load_word(bld, addr, typesys::SLICE_LENGTH)?;
+	check_bounds(bld, index, ir::relation::ULT, length)?;
+	return element_offset(bld, data, index, a.stride)?;
+};
+
+// Nový slice se sestaví v pomocném slotu. Meze se kontrolují za běhu,
+// pokud obě porovnávané hodnoty nejsou konstanty.
+fn lower_subslice(
+	bld: *builder,
+	t: *typesys::_type,
+	s: check::subslice,
+) (ir::temp | error | nomem) = {
+	const base = pointer_operand(bld, s.base)?;
+	let first: (u64 | ir::temp) = 0u64;
+	match (s.start) {
+	case let e: *check::expr =>
+		first = wide_operand(bld, e)?;
+	case null => void;
+	};
+	let stop: ((u64 | ir::temp) | void) = void;
+	match (s.end) {
+	case let e: *check::expr =>
+		stop = wide_operand(bld, e)?;
+	case null => void;
+	};
+
+	// slice se čte až po mezích, které ho můžou změnit
+	let data = base;
+	let length: (u64 | ir::temp) = 0u64;
+	let capacity: (u64 | ir::temp) = 0u64;
+	match (s.count) {
 	case let n: u64 =>
-		return add_offset(bld, base, (n: size) * a.stride)?;
+		length = n;
+		capacity = n;
+	case void =>
+		data = load_word(bld, base, 0)?;
+		length = load_word(bld, base, typesys::SLICE_LENGTH)?;
+		capacity = load_word(bld, base, typesys::SLICE_CAPACITY)?;
+	};
+
+	let last = length;
+	match (stop) {
+	case let v: (u64 | ir::temp) =>
+		last = v;
+		check_limit(bld, last, length)?;
+	case void => void;
+	};
+	if (s.start != null) {
+		check_limit(bld, first, last)?;
+	};
+
+	const count = difference(bld, last, first)?;
+	const rest = difference(bld, capacity, first)?;
+	const start = element_offset(bld, data, first, s.stride)?;
+	const result = reserve(bld, t.layout)?;
+	store_word(bld, result, 0, start)?;
+	store_word(bld, result, typesys::SLICE_LENGTH, count)?;
+	store_word(bld, result, typesys::SLICE_CAPACITY, rest)?;
+	return result;
+};
+
+// Hodnota indexu rozšířená na 64 bitů, index je bez znaménka.
+fn wide_operand(
+	bld: *builder,
+	e: *check::expr,
+) (u64 | ir::temp | error | nomem) = {
+	const value = operand(bld, e)?;
+	match (value) {
+	case let n: u64 =>
+		return n;
+	case let t: ir::temp =>
+		if (class_of(e.result)? == ir::class::W) {
+			return extend(bld, ir::class::L, 4, false, t)?;
+		};
+		return t;
+	};
+};
+
+// base + index * stride
+fn element_offset(
+	bld: *builder,
+	base: ir::temp,
+	index: (u64 | ir::temp),
+	stride: size,
+) (ir::temp | nomem) = {
+	const t = match (index) {
+	case let n: u64 =>
+		return add_offset(bld, base, (n: size) * stride)?;
 	case let t: ir::temp =>
 		yield t;
 	};
-	// porovnává se vždy v 64 bitech, index je bez znaménka
-	let wide = index;
-	if (class_of(a.index.result)? == ir::class::W) {
-		wide = extend(bld, ir::class::L, 4, false, index)?;
-	};
-	check_bounds(bld, wide, a.count)?;
-
-	let scaled = wide;
-	if (a.stride != 1) {
+	let scaled = t;
+	if (stride != 1) {
 		scaled = new_temp(bld);
 		append(bld.insts, ir::binary {
 			dest = scaled,
 			class = ir::class::L,
 			op = ir::op::MUL,
-			left = wide,
-			right = a.stride: u64,
+			left = t,
+			right = stride: u64,
 		})?;
 	};
 	const dest = new_temp(bld);
@@ -450,15 +550,100 @@ fn lower_element_address(
 	return dest;
 };
 
-// Pokračuje, jen když je index menší než count.
-fn check_bounds(bld: *builder, index: ir::temp, count: u64) (void | nomem) = {
+// Pokračuje, jen když value <= limit. Dvě konstanty už zkontroloval
+// check/ a nula vyhovuje vždy.
+fn check_limit(
+	bld: *builder,
+	value: (u64 | ir::temp),
+	limit: (u64 | ir::temp),
+) (void | nomem) = {
+	match (value) {
+	case let n: u64 =>
+		if (n == 0 || limit is u64) {
+			return;
+		};
+	case ir::temp => void;
+	};
+	check_bounds(bld, value, ir::relation::ULE, limit)?;
+};
+
+// a - b ve 64 bitech.
+fn difference(
+	bld: *builder,
+	a: (u64 | ir::temp),
+	b: (u64 | ir::temp),
+) ((u64 | ir::temp) | nomem) = {
+	match (b) {
+	case let n: u64 =>
+		if (n == 0) {
+			return a;
+		};
+		match (a) {
+		case let m: u64 =>
+			return m - n;
+		case ir::temp => void;
+		};
+	case ir::temp => void;
+	};
+	const dest = new_temp(bld);
+	append(bld.insts, ir::binary {
+		dest = dest,
+		class = ir::class::L,
+		op = ir::op::SUB,
+		left = a,
+		right = b,
+	})?;
+	return dest;
+};
+
+// Přečte 64bitovou hodnotu na adrese addr + off.
+fn load_word(
+	bld: *builder,
+	addr: ir::temp,
+	off: size,
+) (ir::temp | nomem) = {
+	const source = add_offset(bld, addr, off)?;
+	const dest = new_temp(bld);
+	append(bld.insts, ir::load {
+		dest = dest,
+		class = ir::class::L,
+		bytes = 8,
+		signed = false,
+		addr = source,
+	})?;
+	return dest;
+};
+
+// Zapíše 64bitovou hodnotu na adresu addr + off.
+fn store_word(
+	bld: *builder,
+	addr: ir::temp,
+	off: size,
+	value: (u64 | ir::temp),
+) (void | nomem) = {
+	const target = add_offset(bld, addr, off)?;
+	append(bld.insts, ir::store {
+		class = ir::class::L,
+		bytes = 8,
+		value = value,
+		addr = target,
+	})?;
+};
+
+// Pokračuje, jen když platí "index rel limit".
+fn check_bounds(
+	bld: *builder,
+	index: (u64 | ir::temp),
+	rel: ir::relation,
+	limit: (u64 | ir::temp),
+) (void | nomem) = {
 	const inside = new_temp(bld);
 	append(bld.insts, ir::compare {
 		dest = inside,
 		operands = ir::class::L,
-		rel = ir::relation::ULT,
+		rel = rel,
 		left = index,
-		right = count,
+		right = limit,
 	})?;
 	const ok_label = new_label(bld)?;
 	const fail_label = new_label(bld)?;
@@ -941,10 +1126,11 @@ fn relation(op: ast::binop, unsigned: bool) ir::relation = {
 // Velikost hodnoty v paměti v bajtech.
 fn size_of(t: *typesys::_type) size = typesys::dealias(t).layout.bytes;
 
-// Struktura nebo pole, tedy hodnota, která se nevejde do registru.
+// Struktura, pole nebo slice, tedy hodnota, která se nevejde do registru.
 fn is_aggregate(t: *typesys::_type) bool = {
 	const r = typesys::dealias(t).repr;
-	return r is typesys::struct_type || r is typesys::array_type;
+	return r is typesys::struct_type || r is typesys::array_type
+		|| r is typesys::slice_type;
 };
 
 // Celočíselný typ se znaménkem.

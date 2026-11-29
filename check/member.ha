@@ -150,8 +150,8 @@ fn object_place(
 	return place { addr = value, is_const = false, temporary = false };
 };
 
-// Místo výrazu: proměnná, "*p", pole struktury, prvek pole nebo výsledek
-// volání.
+// Místo výrazu: proměnná, "*p", pole struktury, prvek, výsledek volání
+// nebo řez.
 fn check_place(
 	ctx: *context,
 	e: *ast::expr,
@@ -184,6 +184,14 @@ fn check_place(
 		return index_place(ctx, e.pos, i);
 	case let c: ast::call =>
 		return result_place(ctx, e.pos, c);
+	case let s: ast::slicing =>
+		const value = match (check_slicing(ctx, e.pos, s)?) {
+		case let x: *expr =>
+			yield x;
+		case void =>
+			return;
+		};
+		return temporary_place(ctx, e.pos, value)?;
 	case => void;
 	};
 	report(ctx, e.pos,
@@ -203,6 +211,15 @@ fn result_place(
 	case void =>
 		return;
 	};
+	return temporary_place(ctx, pos, value)?;
+};
+
+// Místo dočasné hodnoty, smí se z něj jen číst.
+fn temporary_place(
+	ctx: *context,
+	pos: source::pos,
+	value: *expr,
+) (place | nomem) = {
 	const t = typesys::lookup_pointer(&ctx.store, value.result)?;
 	const addr = alloc(expr {
 		pos = pos,
@@ -356,8 +373,8 @@ fn find_field(t: *typesys::_type, name: str) nullable *typesys::field = {
 fn is_struct(t: *typesys::_type) bool =
 	typesys::dealias(t).repr is typesys::struct_type;
 
-// Typy, které umíme mít v proměnné: skaláry a struktury a pole z nich
-// složené.
+// Typy, které umíme mít v proměnné: skaláry, slicy a struktury a pole
+// z nich složené. U slicu se prvek kontroluje až při přístupu k němu.
 // Neplatný typ projde, chyba už byla ohlášena.
 fn is_storable(t: *typesys::_type) bool = {
 	match (typesys::dealias(t).repr) {
@@ -370,6 +387,8 @@ fn is_storable(t: *typesys::_type) bool = {
 		return true;
 	case let a: typesys::array_type =>
 		return is_storable(a.elem);
+	case typesys::slice_type =>
+		return true;
 	case typesys::invalid =>
 		return true;
 	case =>

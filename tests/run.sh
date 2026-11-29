@@ -77,6 +77,8 @@ run points 42
 run arrays 42
 # program ukončí abort(), shell hlásí 128 + číslo signálu
 run bounds 134
+run slices 42
+run slicebounds 134
 run values 42
 run abi 42
 
@@ -91,6 +93,7 @@ reject division
 reject priklad
 reject structs
 reject indices
+reject slicing
 
 if [ "$failed" -ne 0 ]; then
 	echo "neprošlo: $failed"

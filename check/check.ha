@@ -144,6 +144,11 @@ fn walk_type(
 		yield walk_struct(ctx, st)?;
 	case let a: ast::array_type =>
 		yield walk_array(ctx, a)?;
+	case let s: ast::slice_type =>
+		// prvek za jménem stačí znát jen podle jména, jako u ukazatele
+		const elem = walk_type(ctx, s.elem,
+			s.elem.repr is ast::name)?;
+		yield typesys::lookup_slice(&ctx.store, elem)?;
 	case let ft: ast::func_type =>
 		yield walk_func(ctx, ft)?;
 	};

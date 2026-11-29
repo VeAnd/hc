@@ -253,12 +253,16 @@ fn type_ref(p: *parser) (*ast::_type | lex::error | nomem) = {
 	return alloc(ast::_type { pos = pos, repr = named(id) })?;
 };
 
-// "[4]int"
+// "[4]int" a "[]int"
 fn array_type(p: *parser) (*ast::_type | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	want(p, lex::kind::LBRACKET, "očekávána '['")?;
-	if (p.tok.kind == lex::kind::RBRACKET) {
-		return fail(p, "slice zatím neumím, chybí délka pole");
+	if (accept(p, lex::kind::RBRACKET)?) {
+		const elem = type_ref(p)?;
+		return alloc(ast::_type {
+			pos = pos,
+			repr = ast::slice_type { elem = elem },
+		})?;
 	};
 	const length = alloc(expr(p)?)?;
 	want(p, lex::kind::RBRACKET, "očekávána ']'")?;
@@ -506,16 +510,7 @@ fn postfix(p: *parser) (ast::expr | lex::error | nomem) = {
 			};
 		case lex::kind::LBRACKET =>
 			const pos = advance(p)?.pos;
-			const index = alloc(expr(p)?)?;
-			want(p, lex::kind::RBRACKET, "očekávána ']'")?;
-			const object = alloc(result)?;
-			result = ast::expr {
-				pos = pos,
-				repr = ast::indexing {
-					object = object,
-					index = index,
-				},
-			};
+			result = subscript(p, pos, result)?;
 		case lex::kind::DOT =>
 			const pos = advance(p)?.pos;
 			const name = want(p, lex::kind::IDENT,
@@ -533,6 +528,44 @@ fn postfix(p: *parser) (ast::expr | lex::error | nomem) = {
 		};
 	};
 	return result;
+};
+
+// Za "[": index "i]", nebo řez "..]", "i..]", "..j]" či "i..j]".
+fn subscript(
+	p: *parser,
+	pos: source::pos,
+	target: ast::expr,
+) (ast::expr | lex::error | nomem) = {
+	const object = alloc(target)?;
+	let start: nullable *ast::expr = null;
+	if (p.tok.kind != lex::kind::DOUBLE_DOT) {
+		const first = alloc(expr(p)?)?;
+		if (p.tok.kind != lex::kind::DOUBLE_DOT) {
+			want(p, lex::kind::RBRACKET, "očekávána ']'")?;
+			return ast::expr {
+				pos = pos,
+				repr = ast::indexing {
+					object = object,
+					index = first,
+				},
+			};
+		};
+		start = first;
+	};
+	advance(p)?;
+	let end: nullable *ast::expr = null;
+	if (p.tok.kind != lex::kind::RBRACKET) {
+		end = alloc(expr(p)?)?;
+	};
+	want(p, lex::kind::RBRACKET, "očekávána ']'")?;
+	return ast::expr {
+		pos = pos,
+		repr = ast::slicing {
+			object = object,
+			start = start,
+			end = end,
+		},
+	};
 };
 
 // Argumenty včetně koncové ")". Za posledním smí být čárka.
@@ -634,18 +667,15 @@ fn struct_literal(
 	};
 };
 
-// "[1, 2, 3]". Za posledním prvkem smí být čárka.
+// "[1, 2, 3]" nebo "[]". Za posledním prvkem smí být čárka.
 fn array_literal(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	want(p, lex::kind::LBRACKET, "očekávána '['")?;
 	let items: []*ast::expr = [];
-	for (true) {
+	for (p.tok.kind != lex::kind::RBRACKET) {
 		const item = expr(p)?;
 		append(items, alloc(item)?)?;
 		if (!accept(p, lex::kind::COMMA)?) {
-			break;
-		};
-		if (p.tok.kind == lex::kind::RBRACKET) {
 			break;
 		};
 	};
