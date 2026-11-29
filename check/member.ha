@@ -7,6 +7,7 @@ use typesys;
 type place = struct {
 	addr: *expr, // jeho adresa, typ výsledku je ukazatel
 	is_const: bool, // nesmí se do něj zapisovat
+	temporary: bool, // výsledek volání, smí se z něj jen číst
 };
 
 // Hodnota "object.name". Pole se čte z adresy jako u "*".
@@ -85,7 +86,11 @@ fn field_place(
 		terminates = false,
 		value = field_address { base = base.addr, off = found.off },
 	})?;
-	return place { addr = addr, is_const = base.is_const };
+	return place {
+		addr = addr,
+		is_const = base.is_const,
+		temporary = base.temporary,
+	};
 };
 
 // Typ objektu před ".", "[" nebo uvnitř "len". Pokud ho nelze určit,
@@ -142,10 +147,11 @@ fn object_place(
 			value = deref { operand = value },
 		})?;
 	};
-	return place { addr = value, is_const = false };
+	return place { addr = value, is_const = false, temporary = false };
 };
 
-// Místo výrazu: proměnná, "*p", pole struktury nebo prvek pole.
+// Místo výrazu: proměnná, "*p", pole struktury, prvek pole nebo výsledek
+// volání.
 fn check_place(
 	ctx: *context,
 	e: *ast::expr,
@@ -166,17 +172,45 @@ fn check_place(
 			case void =>
 				return;
 			};
-			return place { addr = addr, is_const = false };
+			return place {
+				addr = addr,
+				is_const = false,
+				temporary = false,
+			};
 		};
 	case let m: ast::member =>
 		return field_place(ctx, e.pos, m);
 	case let i: ast::indexing =>
 		return index_place(ctx, e.pos, i);
+	case let c: ast::call =>
+		return result_place(ctx, e.pos, c);
 	case => void;
 	};
 	report(ctx, e.pos,
-		"k poli a prvku lze přistoupit jen přes proměnnou nebo ukazatel")?;
+		"k poli a prvku lze přistoupit jen přes proměnnou, ukazatel nebo volání")?;
 	return;
+};
+
+// Výsledek volání, který je struktura nebo pole. Leží v dočasném místě.
+fn result_place(
+	ctx: *context,
+	pos: source::pos,
+	c: ast::call,
+) (place | void | nomem) = {
+	const value = match (check_call(ctx, pos, c)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	const t = typesys::lookup_pointer(&ctx.store, value.result)?;
+	const addr = alloc(expr {
+		pos = pos,
+		result = t,
+		terminates = false,
+		value = temporary_address { value = value },
+	})?;
+	return place { addr = addr, is_const = false, temporary = true };
 };
 
 fn variable_place(
@@ -191,7 +225,11 @@ fn variable_place(
 		terminates = false,
 		value = address { target = v },
 	})?;
-	return place { addr = addr, is_const = v.is_const };
+	return place {
+		addr = addr,
+		is_const = v.is_const,
+		temporary = false,
+	};
 };
 
 // "point { x = 1, y = 2 }": každé pole právě jednou, v libovolném pořadí.

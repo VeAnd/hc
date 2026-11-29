@@ -163,3 +163,43 @@ fn check_text(blocks: []ir::block, expected: str) void = {
 	check_text(blocks[..],
 		"export function w $answer() {\n@start\n\t%t0 =l copy $n\n\tret 0\n}\n");
 };
+
+@test fn aggregates() void = {
+	const shape = ir::aggregate { bytes = 12, alignment = 4 };
+	let params = [ir::param {
+		temp = ir::temp { id = 0 },
+		class = shape,
+	}];
+	let args: [_]ir::arg = [ir::arg {
+		class = shape,
+		value = ir::temp { id = 0 },
+	}];
+	let insts: [_]ir::inst = [ir::call {
+		symbol = "g",
+		args = args[..],
+		result = ir::call_result {
+			dest = ir::temp { id = 1 },
+			class = shape,
+		},
+	}];
+	let blocks = [ir::block {
+		label = "start",
+		insts = insts[..],
+		jump = ir::ret { value = ir::temp { id = 1 } },
+	}];
+	let funcs = [ir::func {
+		symbol = "f",
+		exported = false,
+		params = params[..],
+		result = shape,
+		blocks = blocks[..],
+	}];
+	let p = ir::program { data = [], funcs = funcs[..] };
+
+	let out = memio::dynamic();
+	defer io::close(&out)!;
+	emit(&out, &p)!;
+	// typ se definuje jen jednou
+	assert(memio::string(&out)!
+		== "type :agg.4.12 = align 4 { w 3 }\nfunction :agg.4.12 $f(:agg.4.12 %t0) {\n@start\n\t%t1 =:agg.4.12 call $g(:agg.4.12 %t0)\n\tret %t1\n}\n");
+};

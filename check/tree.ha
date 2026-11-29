@@ -79,6 +79,11 @@ export type length_of = struct {
 	count: u64,
 };
 
+// Adresa výsledku volání, který je struktura nebo pole.
+export type temporary_address = struct {
+	value: *expr,
+};
+
 // Literál struktury nebo pole, položky v pořadí vyhodnocení
 export type struct_literal = struct {
 	fields: []field_init,
@@ -136,7 +141,7 @@ export type expr = struct {
 		| assign | access | call | if_expr | for_loop | break_stmt
 		| continue_stmt | unary | address | deref | indirect_assign
 		| cast | field_address | struct_literal | element_address
-		| length_of),
+		| length_of | temporary_address),
 };
 
 export type func = struct {
@@ -172,11 +177,9 @@ fn check_func(
 	const mark = len(ctx.scope);
 	defer delete(ctx.scope[mark..]);
 
-	if (is_struct(result)) {
+	if (!fits(void, result) && !is_storable(result)) {
 		report(ctx, obj.decl.pos,
-			"strukturu zatím nelze vracet hodnotou")?;
-	} else if (is_array(result)) {
-		report(ctx, obj.decl.pos, "pole zatím nelze vracet hodnotou")?;
+			"výsledek tohoto typu zatím neumím")?;
 	};
 
 	const prototype = f.prototype.repr as ast::func_type;
@@ -184,15 +187,9 @@ fn check_func(
 	for (let i = 0z; i < len(prototype.params); i += 1) {
 		const p = &prototype.params[i];
 		const t = signature.params[i];
-		if (is_struct(t)) {
+		if (!is_storable(t)) {
 			report(ctx, p.pos,
-				"strukturu zatím předávejte ukazatelem")?;
-		} else if (is_array(t)) {
-			report(ctx, p.pos, "pole zatím předávejte ukazatelem")?;
-		} else if (!is_scalar(t) && !(typesys::dealias(t).repr
-				is typesys::invalid)) {
-			report(ctx, p.pos,
-				"zatím jen celočíselné parametry, bool a ukazatele")?;
+				"zatím jen parametry z čísel, bool, ukazatelů, struktur a polí")?;
 		};
 		const target = alloc(variable {
 			name = p.name,
@@ -499,6 +496,10 @@ fn check_address(
 	case let l: place =>
 		yield l;
 	case void =>
+		return;
+	};
+	if (location.temporary) {
+		report(ctx, pos, "adresu výsledku volání vzít nelze")?;
 		return;
 	};
 	// bez typů "const" by šla konstanta přes ukazatel změnit

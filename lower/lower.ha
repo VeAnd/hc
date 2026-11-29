@@ -52,7 +52,7 @@ export fn program(
 		};
 		const signature = typesys::dealias(f._type).repr
 			as typesys::func_type;
-		const class = result_class(signature.result)?;
+		const returns = result_abi(signature.result)?;
 		let bld = builder {
 			allocs = [],
 			blocks = [],
@@ -74,7 +74,7 @@ export fn program(
 			symbol = f.symbol, // TODO: mangling jmen s "::"
 			exported = f.exported,
 			params = params,
-			result = class,
+			result = returns,
 			blocks = bld.blocks,
 		})?;
 	};
@@ -89,18 +89,14 @@ fn lower_params(
 ) ([]ir::param | error | nomem) = {
 	let params: []ir::param = [];
 	for (let target .. targets) {
-		const class = class_of(target._type)?;
+		const class = abi_of(target._type)?;
 		const value = new_temp(bld);
 		append(params, ir::param { temp = value, class = class })?;
 	};
 	for (let i = 0z; i < len(targets); i += 1) {
 		const addr = add_slot(bld, targets[i])?;
-		append(bld.insts, ir::store {
-			class = params[i].class,
-			bytes = size_of(targets[i]._type),
-			value = params[i].temp,
-			addr = addr,
-		})?;
+		// u struktury a pole se zkopíruje hodnota z předané adresy
+		store_value(bld, targets[i]._type, params[i].temp, addr)?;
 	};
 	return params;
 };
@@ -131,6 +127,9 @@ fn lower_expr(
 		yield lower_literal(bld, e.result, s)?;
 	case let a: check::element_address =>
 		yield lower_element_address(bld, a)?;
+	case let t: check::temporary_address =>
+		// hodnotou volání s takovým výsledkem je už adresa
+		yield operand(bld, t.value)?;
 	case let l: check::length_of =>
 		// počet je známý, adresa se počítá jen kvůli vedlejším účinkům
 		pointer_operand(bld, l.addr)?;
@@ -638,12 +637,21 @@ fn lower_call(
 	c: check::call,
 ) (ir::temp | void | error | nomem) = {
 	let args: []ir::arg = [];
-	for (let item .. c.args) {
-		const value = operand(bld, item)?;
-		const class = class_of(item.result)?;
+	for (let i = 0z; i < len(c.args); i += 1) {
+		const item = c.args[i];
+		let value = operand(bld, item)?;
+		// QBE kopíruje strukturu až při volání, pozdější argument
+		// by ji do té doby mohl změnit
+		if (is_aggregate(item.result) && i + 1 < len(c.args)) {
+			const copy = reserve(bld, item.result.layout)?;
+			copy_aggregate(bld, item.result, value as ir::temp,
+				copy)?;
+			value = copy;
+		};
+		const class = abi_of(item.result)?;
 		append(args, ir::arg { class = class, value = value })?;
 	};
-	match (result_class(t)?) {
+	match (result_abi(t)?) {
 	case let class: ir::class =>
 		const dest = new_temp(bld);
 		append(bld.insts, ir::call {
@@ -653,6 +661,15 @@ fn lower_call(
 		})?;
 		// funkce v C nemusí horní bity úzkého výsledku vyplnit
 		return normalize(bld, t, dest);
+	case let shape: ir::aggregate =>
+		// QBE vyhradí pro výsledek místo a dest dostane jeho adresu
+		const dest = new_temp(bld);
+		append(bld.insts, ir::call {
+			symbol = c.symbol,
+			args = args,
+			result = ir::call_result { dest = dest, class = shape },
+		})?;
+		return dest;
 	case void =>
 		append(bld.insts, ir::call {
 			symbol = c.symbol,
@@ -938,6 +955,33 @@ fn is_signed(t: *typesys::_type) bool = {
 	case => void;
 	};
 	return false;
+};
+
+// Jak se hodnota typu t předává funkci: skalár podle třídy, struktura
+// a pole jako agregát.
+fn abi_of(t: *typesys::_type) (ir::class | ir::aggregate | error) = {
+	if (is_aggregate(t)) {
+		return aggregate_of(t);
+	};
+	return class_of(t);
+};
+
+// Totéž pro výsledek funkce, void znamená bez výsledku.
+fn result_abi(
+	t: *typesys::_type,
+) (ir::class | ir::aggregate | void | error) = {
+	if (is_aggregate(t)) {
+		return aggregate_of(t);
+	};
+	return result_class(t);
+};
+
+fn aggregate_of(t: *typesys::_type) ir::aggregate = {
+	const shape = typesys::dealias(t).layout;
+	return ir::aggregate {
+		bytes = shape.bytes,
+		alignment = shape.alignment,
+	};
 };
 
 fn result_class(t: *typesys::_type) (ir::class | void | error) = {

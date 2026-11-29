@@ -244,6 +244,10 @@ fn check_element_assign(
 	case void =>
 		return;
 	};
+	if (location.temporary) {
+		report(ctx, pos, "do výsledku volání nelze přiřadit")?;
+		return;
+	};
 	if (location.is_const) {
 		report(ctx, pos, "do konstanty nelze přiřadit")?;
 		return;

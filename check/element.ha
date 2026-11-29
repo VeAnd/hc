@@ -204,7 +204,11 @@ fn index_place(
 			count = array.length: u64,
 		},
 	})?;
-	return place { addr = addr, is_const = base.is_const };
+	return place {
+		addr = addr,
+		is_const = base.is_const,
+		temporary = base.temporary,
+	};
 };
 
 // Index: celé číslo bez znaménka, samotná konstanta má typ size.
@@ -305,6 +309,3 @@ fn infer_index(
 		return;
 	};
 };
-
-fn is_array(t: *typesys::_type) bool =
-	typesys::dealias(t).repr is typesys::array_type;

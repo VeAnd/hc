@@ -59,8 +59,6 @@
 
 @test fn struct_limits() void = {
 	assert(error_count(
-		"type pt = struct { x: int }; fn f() pt = pt { x = 1 };") == 1);
-	assert(error_count(
 		"type pt = struct { x: int }; fn f(p: *pt, q: *pt) bool = *p == *q;") == 1);
 	assert(error_count(
 		"type pt = struct { x: int }; fn f(p: *pt) void = { *p += *p; };") == 1);

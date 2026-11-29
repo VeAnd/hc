@@ -3,12 +3,107 @@ use fmt;
 use io;
 use ir;
 
-export fn emit(out: io::handle, p: *ir::program) (void | io::error) = {
+export fn emit(
+	out: io::handle,
+	p: *ir::program,
+) (void | io::error | nomem) = {
+	// QBE musí typ znát dřív, než ho něco použije
+	emit_types(out, p)?;
 	for (let d &.. p.data) {
 		emit_data(out, d)?;
 	};
 	for (let f &.. p.funcs) {
 		emit_func(out, f)?;
+	};
+};
+
+// Definuje typy pro všechny struktury a pole, které se předávají hodnotou.
+// Prvky mají šířku zarovnání, např. "type :agg.4.12 = align 4 { w 3 }".
+fn emit_types(
+	out: io::handle,
+	p: *ir::program,
+) (void | io::error | nomem) = {
+	let used: []ir::aggregate = [];
+	defer free(used);
+	for (let f &.. p.funcs) {
+		match (f.result) {
+		case let a: ir::aggregate =>
+			add_type(&used, a)?;
+		case => void;
+		};
+		for (let param .. f.params) {
+			add_type(&used, param.class)?;
+		};
+		for (let b .. f.blocks) {
+			for (let i .. b.insts) {
+				add_call_types(&used, i)?;
+			};
+		};
+	};
+	for (let a .. used) {
+		const unit: str = switch (a.alignment) {
+		case 1 =>
+			yield "b";
+		case 2 =>
+			yield "h";
+		case 4 =>
+			yield "w";
+		case =>
+			yield "l";
+		};
+		fmt::fprint(out, "type ")?;
+		emit_abi(out, a)?;
+		fmt::fprintfln(out, " = align {} {} {} {} {}", a.alignment,
+			"{", unit, a.bytes / a.alignment, "}")?;
+	};
+};
+
+fn add_call_types(used: *[]ir::aggregate, i: ir::inst) (void | nomem) = {
+	const c = match (i) {
+	case let c: ir::call =>
+		yield c;
+	case =>
+		return;
+	};
+	for (let a .. c.args) {
+		add_type(used, a.class)?;
+	};
+	match (c.result) {
+	case let r: ir::call_result =>
+		add_type(used, r.class)?;
+	case void => void;
+	};
+};
+
+// Zapamatuje si agregát, pokud ho ještě nezná.
+fn add_type(
+	used: *[]ir::aggregate,
+	t: (ir::class | ir::aggregate),
+) (void | nomem) = {
+	const a = match (t) {
+	case let a: ir::aggregate =>
+		yield a;
+	case ir::class =>
+		return;
+	};
+	for (let other .. *used) {
+		if (other.bytes == a.bytes && other.alignment == a.alignment) {
+			return;
+		};
+	};
+	append(used, a)?;
+};
+
+// Třída skaláru, nebo jméno typu agregátu.
+fn emit_abi(
+	out: io::handle,
+	t: (ir::class | ir::aggregate),
+) (void | io::error) = {
+	match (t) {
+	case let c: ir::class =>
+		fmt::fprint(out, letter(c))?;
+	case let a: ir::aggregate =>
+		fmt::fprintf(out, ":agg.{}.{}", a.alignment, a.bytes)?;
 	};
 };
 
@@ -40,13 +135,17 @@ fn emit_func(out: io::handle, f: *ir::func) (void | io::error) = {
 	match (f.result) {
 	case let c: ir::class =>
 		fmt::fprintf(out, "{} ", letter(c))?;
+	case let a: ir::aggregate =>
+		emit_abi(out, a)?;
+		fmt::fprint(out, " ")?;
 	case void => void;
 	};
 	fmt::fprintf(out, "${}(", f.symbol)?;
 	for (let i = 0z; i < len(f.params); i += 1) {
 		const sep: str = if (i > 0) ", " else "";
-		fmt::fprintf(out, "{}{} %t{}", sep,
-			letter(f.params[i].class), f.params[i].temp.id)?;
+		fmt::fprint(out, sep)?;
+		emit_abi(out, f.params[i].class)?;
+		fmt::fprintf(out, " %t{}", f.params[i].temp.id)?;
 	};
 	fmt::fprintfln(out, ") {}", "{")?;
 	for (let b .. f.blocks) {
@@ -149,14 +248,17 @@ fn emit_inst(out: io::handle, i: ir::inst) (void | io::error) = {
 		fmt::fprint(out, "\t")?;
 		match (c.result) {
 		case let r: ir::call_result =>
-			fmt::fprintf(out, "%t{} ={} ",
-				r.dest.id, letter(r.class))?;
+			fmt::fprintf(out, "%t{} =", r.dest.id)?;
+			emit_abi(out, r.class)?;
+			fmt::fprint(out, " ")?;
 		case void => void;
 		};
 		fmt::fprintf(out, "call ${}(", c.symbol)?;
 		for (let i = 0z; i < len(c.args); i += 1) {
 			const sep: str = if (i > 0) ", " else "";
-			fmt::fprintf(out, "{}{} ", sep, letter(c.args[i].class))?;
+			fmt::fprint(out, sep)?;
+			emit_abi(out, c.args[i].class)?;
+			fmt::fprint(out, " ")?;
 			emit_value(out, c.args[i].value)?;
 		};
 		fmt::fprintln(out, ")")?;

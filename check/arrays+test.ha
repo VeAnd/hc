@@ -20,8 +20,6 @@
 	assert(error_count("type t = [1000000000]i64;") == 1);
 	assert(error_count("type t = [2]void;") == 1);
 	assert(error_count("type node = struct { next: [2]node };") == 1);
-	assert(error_count("fn f(a: [2]int) void = void;") == 1);
-	assert(error_count("fn f() [2]int;") == 1);
 };
 
 @test fn array_literal_errors() void = {

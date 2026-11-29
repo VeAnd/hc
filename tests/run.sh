@@ -23,13 +23,18 @@ fail() {
 	failed=$((failed + 1))
 }
 
-# run jméno kód: program se přeloží a skončí s daným návratovým kódem
+# run jméno kód: program se přeloží a skončí s daným návratovým kódem.
+# Pokud existuje tests/jméno.c, přilinkuje se k programu.
 run() {
+	extra=
+	if [ -f "tests/$1.c" ]; then
+		extra="tests/$1.c"
+	fi
 	if ! ./hc "tests/$1.hc" >"$tmp/$1.ssa"; then
 		fail "$1" "selhal hc"
 	elif ! "$QBE" -o "$tmp/$1.s" "$tmp/$1.ssa"; then
 		fail "$1" "selhalo qbe"
-	elif ! "$CC" -o "$tmp/$1" tests/wrap.c "$tmp/$1.s"; then
+	elif ! "$CC" -o "$tmp/$1" tests/wrap.c "$tmp/$1.s" $extra; then
 		fail "$1" "selhalo cc"
 	else
 		"$tmp/$1"
@@ -72,6 +77,8 @@ run points 42
 run arrays 42
 # program ukončí abort(), shell hlásí 128 + číslo signálu
 run bounds 134
+run values 42
+run abi 42
 
 reject answer6
 reject answer7

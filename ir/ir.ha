@@ -68,14 +68,22 @@ export type truncate = struct {
 	value: (u64 | temp),
 };
 
+// Struktura nebo pole předávané hodnotou, v IL je zastupuje adresa.
+// Rozložení stačí k popisu pro QBE, protože hodnoty zatím neobsahují
+// čísla s plovoucí řádovou čárkou.
+export type aggregate = struct {
+	bytes: size,
+	alignment: size,
+};
+
 export type arg = struct {
-	class: class,
-	value: (u64 | temp),
+	class: (class | aggregate),
+	value: (u64 | temp), // u agregátu adresa hodnoty
 };
 
 export type call_result = struct {
-	dest: temp,
-	class: class,
+	dest: temp, // u agregátu dostane adresu výsledku
+	class: (class | aggregate),
 };
 
 // dest = call $symbol(args), bez result funkce nic nevrací
@@ -142,17 +150,17 @@ export type block = struct {
 	jump: jump,
 };
 
-// Příchozí hodnota parametru.
+// Příchozí hodnota parametru, u agregátu její adresa.
 export type param = struct {
 	temp: temp,
-	class: class,
+	class: (class | aggregate),
 };
 
 export type func = struct {
 	symbol: str,
 	exported: bool,
 	params: []param,
-	result: (class | void),
+	result: (class | aggregate | void),
 	blocks: []block,
 };
 
