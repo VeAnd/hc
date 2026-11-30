@@ -10,5 +10,7 @@ export fn answer() int = {
 	let v: []int = [1, 2];
 	let w: []int = a[3..];
 	a[..] = [];
+	const view: []int = a[..];
+	view[0] = 3;
 	return 42;
 };

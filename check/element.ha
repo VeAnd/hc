@@ -232,13 +232,16 @@ fn index_place(
 		return place {
 			addr = addr,
 			is_const = base.is_const,
+			frozen = base.frozen,
 			temporary = base.temporary,
 		};
 	case void =>
-		// prvky slicu leží jinde, konstantní je jen slice sám
+		// prvky slicu leží jinde, takže jejich adresu vzít lze,
+		// ale přes konstantní slice se do nich nezapisuje
 		return place {
 			addr = addr,
 			is_const = false,
+			frozen = base.is_const || base.frozen,
 			temporary = false,
 		};
 	};

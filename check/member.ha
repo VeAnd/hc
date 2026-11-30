@@ -6,7 +6,9 @@ use typesys;
 // Místo v paměti.
 type place = struct {
 	addr: *expr, // jeho adresa, typ výsledku je ukazatel
-	is_const: bool, // nesmí se do něj zapisovat
+	is_const: bool, // leží v konstantě: nelze zapsat ani vzít adresu
+	// leží v prvku konstantního slicu: nelze zapsat, adresu vzít lze
+	frozen: bool,
 	temporary: bool, // výsledek volání, smí se z něj jen číst
 };
 
@@ -89,6 +91,7 @@ fn field_place(
 	return place {
 		addr = addr,
 		is_const = base.is_const,
+		frozen = base.frozen,
 		temporary = base.temporary,
 	};
 };
@@ -147,7 +150,12 @@ fn object_place(
 			value = deref { operand = value },
 		})?;
 	};
-	return place { addr = value, is_const = false, temporary = false };
+	return place {
+		addr = value,
+		is_const = false,
+		frozen = false,
+		temporary = false,
+	};
 };
 
 // Místo výrazu: proměnná, "*p", pole struktury, prvek, výsledek volání
@@ -175,6 +183,7 @@ fn check_place(
 			return place {
 				addr = addr,
 				is_const = false,
+				frozen = false,
 				temporary = false,
 			};
 		};
@@ -185,13 +194,16 @@ fn check_place(
 	case let c: ast::call =>
 		return result_place(ctx, e.pos, c);
 	case let s: ast::slicing =>
-		const value = match (check_slicing(ctx, e.pos, s)?) {
+		let frozen = false;
+		const value = match (check_slicing(ctx, e.pos, s, &frozen)?) {
 		case let x: *expr =>
 			yield x;
 		case void =>
 			return;
 		};
-		return temporary_place(ctx, e.pos, value)?;
+		let result = temporary_place(ctx, e.pos, value)?;
+		result.frozen = frozen;
+		return result;
 	case => void;
 	};
 	report(ctx, e.pos,
@@ -227,7 +239,12 @@ fn temporary_place(
 		terminates = false,
 		value = temporary_address { value = value },
 	})?;
-	return place { addr = addr, is_const = false, temporary = true };
+	return place {
+		addr = addr,
+		is_const = false,
+		frozen = false,
+		temporary = true,
+	};
 };
 
 fn variable_place(
@@ -245,6 +262,7 @@ fn variable_place(
 	return place {
 		addr = addr,
 		is_const = v.is_const,
+		frozen = false,
 		temporary = false,
 	};
 };

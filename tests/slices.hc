@@ -96,10 +96,11 @@ export fn answer() int = {
 		return 9;
 	};
 
-	// prvky konstantního slicu lze měnit, slice sám ne
+	// přes konstantní slice se nezapisuje, přes jeho kopii ano
 	const view: []int = a[..];
-	view[5] = 60;
-	if (a[5] != 60) {
+	let shared: []int = view;
+	shared[5] = 60;
+	if (view[5] != 60 || a[5] != 60) {
 		return 10;
 	};
 

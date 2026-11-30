@@ -248,7 +248,7 @@ fn check_element_assign(
 		report(ctx, pos, "do výsledku volání nelze přiřadit")?;
 		return;
 	};
-	if (location.is_const) {
+	if (location.is_const || location.frozen) {
 		report(ctx, pos, "do konstanty nelze přiřadit")?;
 		return;
 	};

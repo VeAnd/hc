@@ -10,7 +10,8 @@ fn check_slicing_value(
 	s: ast::slicing,
 	expected: *typesys::_type,
 ) (*expr | void | nomem) = {
-	let result = match (check_slicing(ctx, pos, s)?) {
+	let frozen = false;
+	let result = match (check_slicing(ctx, pos, s, &frozen)?) {
 	case let x: *expr =>
 		yield x;
 	case void =>
@@ -25,11 +26,13 @@ fn check_slicing_value(
 };
 
 // Řez pole, slicu nebo ukazatele na ně. Řez pole má typ "[]T", řez slicu
-// stejný typ jako slice sám.
+// stejný typ jako slice sám. Do frozen zapíše, zda se řeže obsah
+// konstanty, do kterého se přes výsledek nesmí zapisovat.
 fn check_slicing(
 	ctx: *context,
 	pos: source::pos,
 	s: ast::slicing,
+	frozen: *bool,
 ) (*expr | void | nomem) = {
 	def OPERAND: str = "řez lze vytvořit jen z pole nebo slicu";
 	const t = match (object_type(ctx, pos, s.object, OPERAND)?) {
@@ -70,6 +73,7 @@ fn check_slicing(
 	case void =>
 		return;
 	};
+	*frozen = base.is_const || base.frozen;
 	if (count is u64) {
 		// slice by ukazoval do dočasného místa
 		if (base.temporary) {

@@ -13,12 +13,39 @@
 		"fn g(s: []int) void = { s[0] = 1; }; fn f() void = { let s: []int = []; g([]); g(s[..0]); };") == 0);
 };
 
-// konstantní je jen slice sám, prvky leží jinde
+// přes konstantní slice se nezapisuje
 @test fn constant_slice() void = {
-	assert(error_count(
-		"fn f() void = { let a: [2]int = [1, 2]; const s: []int = a[..]; s[0] = 3; let p: *int = &s[1]; };") == 0);
-	assert(error_count(
-		"fn f() void = { const s: []int = []; s = []; };") == 1);
+	const sources: [_]str = [
+		"fn f() void = { const s: []int = []; s = []; };",
+		"fn f() void = { const s: []int = []; s[0] = 3; };",
+		"fn f() void = { const s: []int = []; s[0] += 3; };",
+		"fn f() void = { const s: []int = []; s[1..][0] = 3; };",
+		"fn f() void = { const s: [][]int = []; s[0][0] = 3; };",
+		"fn f() void = { const s: [][2]int = []; s[0][1] = 3; };",
+		"fn f() void = { const s: [][2]int = []; s[0][..][1] = 3; };",
+		"type t = struct { x: int }; fn f() void = { const s: []t = []; s[0].x = 3; };",
+		"type t = struct { s: []int }; fn f() void = { const v: t = t { s = [] }; v.s[0] = 3; };",
+		"type t = struct { s: []int }; fn f() void = { const v: []t = []; v[0].s = []; };",
+	];
+	for (let src .. sources) {
+		assert(error_count(src) == 1);
+	};
+};
+
+// zákaz se týká jen přímého zápisu přes jméno konstanty
+@test fn indirect_writes() void = {
+	const sources: [_]str = [
+		"fn f() int = { const s: []int = []; let p: *int = &s[1]; *p = 2; return s[0] + s[..][1]; };",
+		"fn f() void = { const s: []int = []; let t: []int = s; t[0] = 3; };",
+		"fn f() void = { const s: []int = []; let t: []int = s[1..]; t[0] = 3; };",
+		"fn g(s: []int) void = { s[0] = 1; }; fn f() void = { const s: []int = []; g(s); };",
+		"fn f(a: *[]int) void = { const p: *[]int = a; p[0] = 3; (*p)[1] = 3; p[..][2] = 3; *p = []; };",
+		"type t = struct { x: int }; fn f(a: *t) void = { const s: []*t = []; s[0].x = 3; };",
+		"fn f() void = { const s: [][2]int = []; let r: []int = s[0][..]; r[0] = 1; };",
+	];
+	for (let src .. sources) {
+		assert(error_count(src) == 0);
+	};
 };
 
 @test fn slicing_errors() void = {
