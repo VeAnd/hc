@@ -23,7 +23,8 @@ export type global = struct {
 	symbol: str,
 	exported: bool,
 	_type: *typesys::_type,
-	value: u64, // počáteční hodnota
+	value: u64, // počáteční hodnota čísla, bool a ukazatele
+	text: (string_constant | void), // počáteční hodnota "str"
 };
 
 export type unary = struct {
@@ -34,6 +35,11 @@ export type unary = struct {
 // "operand: typ", cílový typ je typ celého výrazu
 export type cast = struct {
 	operand: *expr,
+};
+
+// Řetězcová konstanta: literál nebo hodnota "def".
+export type string_constant = struct {
+	data: str,
 };
 
 // "&x"
@@ -158,7 +164,8 @@ export type expr = struct {
 		| assign | access | call | if_expr | for_loop | break_stmt
 		| continue_stmt | unary | address | deref | indirect_assign
 		| cast | field_address | struct_literal | element_address
-		| length_of | temporary_address | slice_element | subslice),
+		| length_of | temporary_address | slice_element | subslice
+		| string_constant),
 };
 
 export type func = struct {
@@ -253,6 +260,8 @@ fn check_expr(
 		yield check_constant(ctx, e.pos, v, expected)?;
 	case ast::void_literal =>
 		yield check_constant(ctx, e.pos, void, expected)?;
+	case let s: ast::string_literal =>
+		yield check_string(ctx, e.pos, s, expected)?;
 	case let n: ast::name =>
 		yield check_access(ctx, e.pos, n.ident, expected)?;
 	case let b: ast::binary =>
@@ -300,6 +309,24 @@ fn check_constant(
 		result = expected,
 		terminates = false,
 		value = value,
+	})?;
+};
+
+fn check_string(
+	ctx: *context,
+	pos: source::pos,
+	s: ast::string_literal,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	if (!is_string(expected)) {
+		report(ctx, pos, "hodnota neodpovídá typu")?;
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		terminates = false,
+		value = string_constant { data = s.value },
 	})?;
 };
 
@@ -601,7 +628,7 @@ fn check_pointer(
 	};
 	if (!is_storable(referent)) {
 		report(ctx, pos,
-			"přes ukazatel zatím jen čísla, bool, ukazatele, struktury, pole a slicy")?;
+			"přes ukazatel zatím jen čísla, bool, řetězce, ukazatele, struktury, pole a slicy")?;
 		return;
 	};
 	return check_expr(ctx, e, t);
@@ -633,7 +660,8 @@ fn check_comparison(
 		return;
 	};
 	const equality = b.op == ast::binop::EQ || b.op == ast::binop::NE;
-	if (!is_integer(t) && !(equality && (is_bool(t) || is_pointer(t)))) {
+	if (!is_integer(t) && !(equality
+			&& (is_bool(t) || is_pointer(t) || is_string(t)))) {
 		report(ctx, pos, "tyto hodnoty nelze porovnat")?;
 		return;
 	};
@@ -666,6 +694,8 @@ fn infer(
 	match (e.repr) {
 	case bool =>
 		return typesys::lookup_builtin(&ctx.store, ast::builtin::BOOL)?;
+	case ast::string_literal =>
+		return typesys::lookup_builtin(&ctx.store, ast::builtin::STR)?;
 	case let n: ast::name =>
 		match (find_variable(ctx, n.ident)?) {
 		case let v: *variable =>
@@ -797,6 +827,15 @@ fn is_bool(t: *typesys::_type) bool = {
 	match (typesys::dealias(t).repr) {
 	case let b: ast::builtin =>
 		return b == ast::builtin::BOOL;
+	case => void;
+	};
+	return false;
+};
+
+fn is_string(t: *typesys::_type) bool = {
+	match (typesys::dealias(t).repr) {
+	case let b: ast::builtin =>
+		return b == ast::builtin::STR;
 	case => void;
 	};
 	return false;

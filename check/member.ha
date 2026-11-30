@@ -391,8 +391,8 @@ fn find_field(t: *typesys::_type, name: str) nullable *typesys::field = {
 fn is_struct(t: *typesys::_type) bool =
 	typesys::dealias(t).repr is typesys::struct_type;
 
-// Typy, které umíme mít v proměnné: skaláry, slicy a struktury a pole
-// z nich složené. U slicu se prvek kontroluje až při přístupu k němu.
+// Typy, které umíme mít v proměnné: skaláry, řetězce, slicy a struktury
+// a pole z nich složené. U slicu se prvek kontroluje až při přístupu k němu.
 // Neplatný typ projde, chyba už byla ohlášena.
 fn is_storable(t: *typesys::_type) bool = {
 	match (typesys::dealias(t).repr) {
@@ -410,6 +410,6 @@ fn is_storable(t: *typesys::_type) bool = {
 	case typesys::invalid =>
 		return true;
 	case =>
-		return is_scalar(t);
+		return is_scalar(t) || is_string(t);
 	};
 };

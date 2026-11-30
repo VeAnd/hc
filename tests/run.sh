@@ -81,6 +81,7 @@ run slices 42
 run slicebounds 134
 run values 42
 run abi 42
+run strings 42
 
 reject answer6
 reject answer7
@@ -94,6 +95,7 @@ reject priklad
 reject structs
 reject indices
 reject slicing
+reject stringerrors
 
 if [ "$failed" -ne 0 ]; then
 	echo "neprošlo: $failed"

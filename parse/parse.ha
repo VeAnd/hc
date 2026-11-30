@@ -3,6 +3,7 @@ use ast;
 use lex;
 use source;
 use strconv;
+use strings;
 
 export type parser = struct {
 	lexer: lex::lexer,
@@ -582,8 +583,32 @@ fn arguments(p: *parser) ([]*ast::expr | lex::error | nomem) = {
 	return args;
 };
 
-// Číslo, true, false, void, jméno, literál struktury nebo pole, len, if,
-// for, blok nebo výraz v závorkách.
+// Řetězcový literál. Sousední literály se spojí v jeden.
+fn string_literal(p: *parser) (ast::expr | lex::error | nomem) = {
+	const pos = p.tok.pos;
+	let data: []u8 = [];
+	for (p.tok.kind == lex::kind::STRING) {
+		const part = advance(p)?;
+		lex::unquote(part.text, &data)?;
+	};
+	// "\x" může zapsat libovolný bajt, kontroluje se až celek
+	const value = match (strings::fromutf8(data)) {
+	case let s: str =>
+		yield s;
+	case =>
+		return source::diag {
+			at = pos,
+			msg = "řetězec není platné UTF-8",
+		}: lex::error;
+	};
+	return ast::expr {
+		pos = pos,
+		repr = ast::string_literal { value = value },
+	};
+};
+
+// Číslo, řetězec, true, false, void, jméno, literál struktury nebo pole,
+// len, if, for, blok nebo výraz v závorkách.
 fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	if (p.tok.kind == lex::kind::LBRACE) {
@@ -600,6 +625,9 @@ fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	};
 	if (p.tok.kind == lex::kind::LEN) {
 		return len_expr(p);
+	};
+	if (p.tok.kind == lex::kind::STRING) {
+		return string_literal(p);
 	};
 	if (p.tok.kind == lex::kind::TRUE
 			|| p.tok.kind == lex::kind::FALSE) {

@@ -79,6 +79,11 @@ export type _type = struct {
 
 export type void_literal = void;
 
+// Hodnota po vyhodnocení escape sekvencí, vždy platné UTF-8.
+export type string_literal = struct {
+	value: str,
+};
+
 export type binop = enum {
 	ADD,
 	SUB,
@@ -221,10 +226,11 @@ export type continue_stmt = void;
 
 export type expr = struct {
 	pos: source::pos, // u operátoru jeho pozice
-	repr: (u64 | bool | name | void_literal | binary | block | return_expr
-		| binding | assign | call | if_expr | for_loop | break_stmt
-		| continue_stmt | unary | cast | member | struct_literal
-		| array_literal | indexing | len_expr | slicing),
+	repr: (u64 | bool | name | void_literal | string_literal | binary
+		| block | return_expr | binding | assign | call | if_expr
+		| for_loop | break_stmt | continue_stmt | unary | cast | member
+		| struct_literal | array_literal | indexing | len_expr
+		| slicing),
 };
 
 export type decl_const = struct {

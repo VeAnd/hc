@@ -16,7 +16,7 @@ export type object = struct {
 	status: status,
 	_type: *typesys::_type, // neplatný, dokud není vyhodnocený
 	global_var: nullable *variable, // jen u globálních "let" a "const"
-	constant: (u64 | void), // hodnota "def"
+	constant: (u64 | string_constant | void), // hodnota "def"
 };
 
 export type context = struct {
@@ -200,6 +200,7 @@ fn walk_expr(ctx: *context, e: *ast::expr) (void | nomem) = {
 	case u64 => void;
 	case bool => void;
 	case ast::void_literal => void;
+	case ast::string_literal => void;
 	case let n: ast::name =>
 		use_name(ctx, n.ident, e.pos, false, false)?;
 	case let b: ast::binary =>

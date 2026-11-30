@@ -306,7 +306,8 @@ fn check_unsigned(
 	return check_expr(ctx, e, t);
 };
 
-// "len(x)" pro pole, slice nebo ukazatel na ně, výsledek má typ size.
+// "len(x)" pro pole, slice, řetězec (jeho počet bajtů) nebo ukazatel na
+// ně, výsledek má typ size.
 fn check_len(
 	ctx: *context,
 	pos: source::pos,
@@ -314,11 +315,14 @@ fn check_len(
 	expected: *typesys::_type,
 ) (*expr | void | nomem) = {
 	const t = match (object_type(ctx, pos, operand,
-			"len zatím funguje jen pro pole a slicy")?) {
+			"len funguje jen pro pole, slicy a řetězce")?) {
 	case let t: *typesys::_type =>
 		yield t;
 	case void =>
 		return;
+	};
+	if (is_string(strip_pointers(t))) {
+		return check_string_len(ctx, pos, operand, t, expected);
 	};
 	const kind = match (sequence_of(t)) {
 	case let a: typesys::array_type =>
@@ -326,7 +330,7 @@ fn check_len(
 	case let s: typesys::slice_type =>
 		yield s;
 	case void =>
-		report(ctx, pos, "len zatím funguje jen pro pole a slicy")?;
+		report(ctx, pos, "len funguje jen pro pole, slicy a řetězce")?;
 		return;
 	};
 	const location = match (object_place(ctx, pos, operand, t)?) {
@@ -354,24 +358,65 @@ fn check_len(
 		})?;
 	case typesys::slice_type =>
 		// délka se čte přímo ze slicu
-		const addr_type = typesys::lookup_pointer(&ctx.store,
-			size_type)?;
-		const addr = alloc(expr {
+		return read_length(ctx, pos, location.addr, expected)?;
+	};
+};
+
+// Délka uložená ve slicu nebo řetězci, který leží na adrese base.
+fn read_length(
+	ctx: *context,
+	pos: source::pos,
+	base: *expr,
+	size_type: *typesys::_type,
+) (*expr | nomem) = {
+	const addr_type = typesys::lookup_pointer(&ctx.store, size_type)?;
+	const addr = alloc(expr {
+		pos = pos,
+		result = addr_type,
+		terminates = false,
+		value = field_address {
+			base = base,
+			off = typesys::SLICE_LENGTH,
+		},
+	})?;
+	return alloc(expr {
+		pos = pos,
+		result = size_type,
+		terminates = false,
+		value = deref { operand = addr },
+	})?;
+};
+
+// Řetězec nemusí ležet v proměnné, smí to být i literál nebo "def".
+// Hodnotou výrazu typu str je v lower/ adresa, délka se čte z ní.
+fn check_string_len(
+	ctx: *context,
+	pos: source::pos,
+	operand: *ast::expr,
+	t: *typesys::_type,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	let value = match (check_expr(ctx, operand, t)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	for (is_pointer(value.result)) {
+		value = alloc(expr {
 			pos = pos,
-			result = addr_type,
+			result = referent_of(value.result) as *typesys::_type,
 			terminates = false,
-			value = field_address {
-				base = location.addr,
-				off = typesys::SLICE_LENGTH,
-			},
-		})?;
-		return alloc(expr {
-			pos = pos,
-			result = expected,
-			terminates = false,
-			value = deref { operand = addr },
+			value = deref { operand = value },
 		})?;
 	};
+	const size_type = typesys::lookup_builtin(&ctx.store,
+		ast::builtin::SIZE)?;
+	if (expected != size_type) {
+		report(ctx, pos, "výsledek len má typ size")?;
+		return;
+	};
+	return read_length(ctx, pos, value, expected)?;
 };
 
 // Typ prvku pro infer.

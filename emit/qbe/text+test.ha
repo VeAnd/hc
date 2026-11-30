@@ -150,6 +150,41 @@ fn check_text(blocks: []ir::block, expected: str) void = {
 		== "export data $n = align 4 { w 42 }\ndata $b = align 1 { b 1 }\n");
 };
 
+@test fn string_data() void = {
+	let data = [
+		ir::data {
+			symbol = "strdata.0",
+			exported = false,
+			bytes = 1,
+			value = "a b\n\"\\c\0é": ir::text,
+		},
+		ir::data {
+			symbol = "s",
+			exported = true,
+			bytes = 8,
+			value = ir::string_header {
+				symbol = "strdata.0",
+				length = 10,
+			},
+		},
+		ir::data {
+			symbol = "e",
+			exported = false,
+			bytes = 8,
+			value = ir::string_header { symbol = "", length = 0 },
+		},
+	];
+	let p = ir::program { data = data[..], funcs = [] };
+
+	let out = memio::dynamic();
+	defer io::close(&out)!;
+	emit(&out, &p)!;
+	assert(memio::string(&out)!
+		== "data $strdata.0 = align 1 { b \"a b\", b 10, b 34, b 92, b \"c\", b 0, b 195, b 169 }\n"
+			"export data $s = align 8 { l $strdata.0, l 10, l 10 }\n"
+			"data $e = align 8 { l 0, l 0, l 0 }\n");
+};
+
 @test fn symbol_address() void = {
 	let insts: [_]ir::inst = [ir::symbol_addr {
 		dest = ir::temp { id = 0 },

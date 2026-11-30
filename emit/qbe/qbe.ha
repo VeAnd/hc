@@ -2,6 +2,7 @@
 use fmt;
 use io;
 use ir;
+use strings;
 
 export fn emit(
 	out: io::handle,
@@ -107,24 +108,69 @@ fn emit_abi(
 	};
 };
 
-// např. "data $x = align 4 { w 42 }". Hodnota se vypisuje se znaménkem,
-// bity zůstávají stejné.
+// např. "data $x = align 4 { w 42 }". Číslo se vypisuje se znaménkem, bity
+// zůstávají stejné.
 fn emit_data(out: io::handle, d: *ir::data) (void | io::error) = {
 	if (d.exported) {
 		fmt::fprint(out, "export ")?;
 	};
-	const width: str = switch (d.bytes) {
-	case 1 =>
-		yield "b";
-	case 2 =>
-		yield "h";
-	case 4 =>
-		yield "w";
-	case =>
-		yield "l";
+	fmt::fprintf(out, "data ${} = align {} {} ", d.symbol, d.bytes, "{")?;
+	match (d.value) {
+	case let n: u64 =>
+		const width: str = switch (d.bytes) {
+		case 1 =>
+			yield "b";
+		case 2 =>
+			yield "h";
+		case 4 =>
+			yield "w";
+		case =>
+			yield "l";
+		};
+		fmt::fprintf(out, "{} {}", width, n: i64)?;
+	case let h: ir::string_header =>
+		if (h.length == 0) {
+			fmt::fprint(out, "l 0, l 0, l 0")?;
+		} else {
+			fmt::fprintf(out, "l ${}, l {}, l {}",
+				h.symbol, h.length, h.length)?;
+		};
+	case let t: ir::text =>
+		emit_text(out, t)?;
 	};
-	fmt::fprintfln(out, "data ${} = align {} {} {} {} {}",
-		d.symbol, d.bytes, "{", width, d.value: i64, "}")?;
+	fmt::fprintfln(out, " {}", "}")?;
+};
+
+// Tisknutelné znaky ASCII jako řetězec, ostatní bajty čísly, např.
+// 'b "ahoj", b 10'. Řetězec QBE předává assembleru beze změny, proto se
+// čísly zapisují i '"' a "\".
+fn emit_text(out: io::handle, t: str) (void | io::error) = {
+	const bytes = strings::toutf8(t);
+	let quoted = false;
+	for (let i = 0z; i < len(bytes); i += 1) {
+		const c = bytes[i];
+		const plain = c >= 0x20 && c < 0x7f && c != '"' && c != '\\';
+		if (quoted && !plain) {
+			fmt::fprint(out, "\"")?;
+			quoted = false;
+		};
+		if (!quoted) {
+			const sep: str = if (i > 0) ", " else "";
+			fmt::fprint(out, sep)?;
+		};
+		if (!plain) {
+			fmt::fprintf(out, "b {}", c)?;
+			continue;
+		};
+		if (!quoted) {
+			fmt::fprint(out, "b \"")?;
+			quoted = true;
+		};
+		fmt::fprint(out, c: u32: rune)?;
+	};
+	if (quoted) {
+		fmt::fprint(out, "\"")?;
+	};
 };
 
 fn emit_func(out: io::handle, f: *ir::func) (void | io::error) = {

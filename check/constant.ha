@@ -29,16 +29,12 @@ fn resolve_constant(
 			|| typesys::dealias(t).repr is typesys::invalid) {
 		return;
 	};
-	if (!is_integer(t) && !is_bool(t)) {
+	if (!is_integer(t) && !is_bool(t) && !is_string(t)) {
 		report(ctx, obj.decl.pos,
-			"zatím jen celočíselné konstanty a bool")?;
+			"zatím jen celočíselné konstanty, bool a řetězce")?;
 		return;
 	};
-	match (constant_init(ctx, c.init, t)?) {
-	case let v: u64 =>
-		obj.constant = v;
-	case void => void;
-	};
+	obj.constant = constant_init(ctx, c.init, t)?;
 };
 
 // Globální "let" a "const". Bez inicializátoru jde jen o deklaraci
@@ -76,9 +72,9 @@ fn resolve_global(
 			|| typesys::dealias(t).repr is typesys::invalid) {
 		return;
 	};
-	if (!is_scalar(t)) {
+	if (!is_scalar(t) && !is_string(t)) {
 		report(ctx, obj.decl.pos,
-			"zatím jen celočíselné globální proměnné, bool a ukazatele")?;
+			"zatím jen celočíselné globální proměnné, bool, ukazatele a řetězce")?;
 		return;
 	};
 	const init = match (g.init) {
@@ -87,16 +83,23 @@ fn resolve_global(
 	case null =>
 		return;
 	};
+	let value = 0u64;
+	let text: (string_constant | void) = void;
 	match (constant_init(ctx, init, t)?) {
 	case let v: u64 =>
-		append(ctx.globals, global {
-			symbol = obj.name, // TODO: mangling jmen s "::"
-			exported = obj.decl.exported,
-			_type = t,
-			value = v,
-		})?;
-	case void => void;
+		value = v;
+	case let s: string_constant =>
+		text = s;
+	case void =>
+		return;
 	};
+	append(ctx.globals, global {
+		symbol = obj.name, // TODO: mangling jmen s "::"
+		exported = obj.decl.exported,
+		_type = t,
+		value = value,
+		text = text,
+	})?;
 };
 
 // Zkontroluje inicializátor a spočítá jeho hodnotu. Jména, na kterých
@@ -105,18 +108,37 @@ fn constant_init(
 	ctx: *context,
 	e: *ast::expr,
 	t: *typesys::_type,
-) (u64 | void | nomem) = {
+) (u64 | string_constant | void | nomem) = {
 	const checked = match (check_expr(ctx, e, t)?) {
 	case let x: *expr =>
 		yield x;
 	case void =>
 		return;
 	};
-	match (constant_value(checked)) {
-	case let v: u64 =>
-		return v;
-	case void =>
-		report(ctx, e.pos, "inicializátor není konstantní")?;
+	if (is_string(t)) {
+		match (constant_string(checked)) {
+		case let s: string_constant =>
+			return s;
+		case void => void;
+		};
+	} else {
+		match (constant_value(checked)) {
+		case let v: u64 =>
+			return v;
+		case void => void;
+		};
+	};
+	report(ctx, e.pos, "inicializátor není konstantní")?;
+};
+
+// Hodnota konstantního výrazu typu str.
+fn constant_string(e: *expr) (string_constant | void) = {
+	match (e.value) {
+	case let s: string_constant =>
+		return s;
+	case let c: cast =>
+		return constant_string(c.operand);
+	case =>
 		return;
 	};
 };
@@ -151,6 +173,9 @@ fn constant_value(e: *expr) (u64 | void) = {
 };
 
 fn constant_binary(b: binary) (u64 | void) = {
+	if (is_string(b.left.result)) {
+		return constant_string_comparison(b);
+	};
 	const left = match (constant_value(b.left)) {
 	case let v: u64 =>
 		yield v;
@@ -174,6 +199,24 @@ fn constant_binary(b: binary) (u64 | void) = {
 	case eval::zero_division =>
 		return;
 	};
+};
+
+// "==" a "!=" dvou konstantních řetězců.
+fn constant_string_comparison(b: binary) (u64 | void) = {
+	const left = match (constant_string(b.left)) {
+	case let s: string_constant =>
+		yield s;
+	case void =>
+		return;
+	};
+	const right = match (constant_string(b.right)) {
+	case let s: string_constant =>
+		yield s;
+	case void =>
+		return;
+	};
+	const equal = left.data == right.data;
+	return if (equal == (b.op == ast::binop::EQ)) 1u64 else 0u64;
 };
 
 // Vestavěný typ, podle kterého se počítá. Jiné než vestavěné typy
@@ -234,17 +277,24 @@ fn check_def_access(
 		report(ctx, pos, "jméno neoznačuje hodnotu")?;
 		return;
 	};
-	const v = match (obj.constant) {
-	case let v: u64 =>
-		yield v;
-	case void =>
+	if (obj.constant is void) {
 		return; // chyba v deklaraci už byla ohlášena
 	};
 	if (obj._type != expected) {
 		report(ctx, pos, "typ konstanty neodpovídá")?;
 		return;
 	};
-	const node: (u64 | bool) = if (is_bool(expected)) v != 0 else v;
+	const node: (u64 | bool | string_constant) = match (obj.constant) {
+	case let v: u64 =>
+		if (is_bool(expected)) {
+			yield v != 0;
+		};
+		yield v;
+	case let s: string_constant =>
+		yield s;
+	case void =>
+		abort("konstanta bez hodnoty");
+	};
 	return alloc(expr {
 		pos = pos,
 		result = expected,

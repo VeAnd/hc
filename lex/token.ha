@@ -56,6 +56,7 @@ export type kind = enum {
 	// ostatní
 	IDENT,
 	NUMBER,
+	STRING, // text i s oddělovači, hodnotu složí unquote()
 	EOF,
 };
 

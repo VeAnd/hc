@@ -27,7 +27,7 @@
 		"type pt = struct { x: int }; fn f() void = { const a: pt = pt { x = 1 }; let p: *int = &a.x; };") == 1);
 	assert(error_count("type n = *n; fn f(a: n) int = a.x;") == 1);
 	assert(error_count(
-		"type s = struct { name: str }; fn f(p: *s) void = { let q: *str = &p.name; };") == 1);
+		"type s = struct { name: str }; fn f(p: *s) void = { let q: *int = &p.name; };") == 1);
 };
 
 @test fn literals() void = {

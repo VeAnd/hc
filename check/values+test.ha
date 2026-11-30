@@ -24,8 +24,8 @@
 		"type a = struct { x: int }; type b = struct { x: int }; fn g(v: a) void; fn f(v: b) void = { g(v); };") == 1);
 	assert(error_count(
 		"fn g() [2]int; fn f() void = { let a: [3]int = g(); };") == 1);
-	assert(error_count("fn f(a: str) void = void;") == 1);
-	assert(error_count("fn f() str;") == 1);
+	assert(error_count("fn f(a: void) void = void;") == 1);
+	assert(error_count("fn f() struct { x: void };") == 1);
 	assert(error_count(
 		"type pt = struct { x: int }; fn f(a: pt) pt = { a.x = 1; };") == 1);
 };

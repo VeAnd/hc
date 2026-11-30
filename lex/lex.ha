@@ -53,6 +53,10 @@ export fn next(l: *lexer) (token | error) = {
 		};
 	};
 
+	if (r == '"' || r == '`') {
+		return string_token(l, pos, start);
+	};
+
 	const k = switch (r) {
 	case ':' =>
 		yield colon(l);

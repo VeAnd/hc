@@ -1,5 +1,6 @@
 // Typovaný strom → IL.
-// Hodnotou výrazu typu struktura, pole nebo slice je adresa, na které leží.
+// Hodnotou výrazu typu struktura, pole, slice nebo str je adresa, na které
+// leží.
 use ast;
 use check;
 use fmt;
@@ -19,6 +20,7 @@ type slot = struct {
 
 // Stav při překladu jedné funkce.
 type builder = struct {
+	out: *ir::program, // sem patří bajty řetězcových literálů
 	allocs: []ir::inst, // sloty, patří na začátek prvního bloku
 	blocks: []ir::block, // uzavřené bloky
 	label: str, // jméno rozpracovaného bloku
@@ -36,11 +38,17 @@ export fn program(
 ) (ir::program | error | nomem) = {
 	let result = ir::program { data = [], funcs = [] };
 	for (let g .. globals) {
+		const value: (u64 | ir::string_header) = match (g.text) {
+		case let s: check::string_constant =>
+			yield add_text(&result, s.data)?;
+		case void =>
+			yield g.value;
+		};
 		append(result.data, ir::data {
 			symbol = g.symbol,
 			exported = g.exported,
-			bytes = g._type.layout.bytes,
-			value = g.value,
+			bytes = g._type.layout.alignment,
+			value = value,
 		})?;
 	};
 	for (let f &.. funcs) {
@@ -54,6 +62,7 @@ export fn program(
 			as typesys::func_type;
 		const returns = result_abi(signature.result)?;
 		let bld = builder {
+			out = &result,
 			allocs = [],
 			blocks = [],
 			label = "start",
@@ -131,6 +140,8 @@ fn lower_expr(
 		yield lower_slice_element(bld, a)?;
 	case let s: check::subslice =>
 		yield lower_subslice(bld, e.result, s)?;
+	case let s: check::string_constant =>
+		yield lower_string(bld, e.result, s)?;
 	case let t: check::temporary_address =>
 		// hodnotou volání s takovým výsledkem je už adresa
 		yield operand(bld, t.value)?;
@@ -390,6 +401,142 @@ fn lower_literal(
 		store_value(bld, field.value.result, value, target)?;
 	};
 	return addr;
+};
+
+// Uloží bajty řetězce mezi data programu a vrátí hlavičku, která na ně
+// ukazuje. Jméno s tečkou se s jménem ze zdroje nesrazí.
+fn add_text(
+	out: *ir::program,
+	s: str,
+) (ir::string_header | nomem) = {
+	if (len(s) == 0) {
+		return ir::string_header { symbol = "", length = 0 };
+	};
+	const symbol = fmt::asprintf("strdata.{}", len(out.data))?;
+	append(out.data, ir::data {
+		symbol = symbol,
+		exported = false,
+		bytes = 1,
+		value = s: ir::text,
+	})?;
+	return ir::string_header { symbol = symbol, length = len(s) };
+};
+
+// Řetězec se sestaví v pomocném slotu: adresa bajtů, délka a kapacita.
+// Rozložení má stejné jako slice.
+fn lower_string(
+	bld: *builder,
+	t: *typesys::_type,
+	s: check::string_constant,
+) (ir::temp | nomem) = {
+	const header = add_text(bld.out, s.data)?;
+	let data: (u64 | ir::temp) = 0u64;
+	if (header.length != 0) {
+		const dest = new_temp(bld);
+		append(bld.insts, ir::symbol_addr {
+			dest = dest,
+			symbol = header.symbol,
+		})?;
+		data = dest;
+	};
+	const addr = reserve(bld, t.layout)?;
+	const length = header.length: u64;
+	store_word(bld, addr, 0, data)?;
+	store_word(bld, addr, typesys::SLICE_LENGTH, length)?;
+	store_word(bld, addr, typesys::SLICE_CAPACITY, length)?;
+	return addr;
+};
+
+// "==" a "!=" řetězců: stejná délka a stejné bajty. memcmp() se volá, jen
+// když se délky rovnají.
+fn lower_string_compare(
+	bld: *builder,
+	b: check::binary,
+) (ir::temp | error | nomem) = {
+	const left = pointer_operand(bld, b.left)?;
+	const right = pointer_operand(bld, b.right)?;
+	// oba řetězce se čtou až po vyhodnocení obou stran
+	const length = load_word(bld, left, typesys::SLICE_LENGTH)?;
+	const other = load_word(bld, right, typesys::SLICE_LENGTH)?;
+	const equal = reserve(bld, typesys::layout {
+		bytes = 4,
+		alignment = 4,
+	})?;
+	const same_length = new_temp(bld);
+	append(bld.insts, ir::compare {
+		dest = same_length,
+		operands = ir::class::L,
+		rel = ir::relation::EQ,
+		left = length,
+		right = other,
+	})?;
+	append(bld.insts, ir::store {
+		class = ir::class::W,
+		bytes = 4,
+		value = same_length,
+		addr = equal,
+	})?;
+	const bytes_label = new_label(bld)?;
+	const end_label = new_label(bld)?;
+	close_block(bld, ir::jnz {
+		cond = same_length,
+		if_true = bytes_label,
+		if_false = end_label,
+	})?;
+
+	bld.label = bytes_label;
+	let args: []ir::arg = [];
+	const first = load_word(bld, left, 0)?;
+	append(args, ir::arg { class = ir::class::L, value = first })?;
+	const second = load_word(bld, right, 0)?;
+	append(args, ir::arg { class = ir::class::L, value = second })?;
+	append(args, ir::arg { class = ir::class::L, value = length })?;
+	const difference = new_temp(bld);
+	append(bld.insts, ir::call {
+		symbol = "memcmp",
+		args = args,
+		result = ir::call_result {
+			dest = difference,
+			class = ir::class::W,
+		},
+	})?;
+	const same_bytes = new_temp(bld);
+	append(bld.insts, ir::compare {
+		dest = same_bytes,
+		operands = ir::class::W,
+		rel = ir::relation::EQ,
+		left = difference,
+		right = 0u64,
+	})?;
+	append(bld.insts, ir::store {
+		class = ir::class::W,
+		bytes = 4,
+		value = same_bytes,
+		addr = equal,
+	})?;
+	close_block(bld, ir::jmp { target = end_label })?;
+
+	bld.label = end_label;
+	const result = new_temp(bld);
+	append(bld.insts, ir::load {
+		dest = result,
+		class = ir::class::W,
+		bytes = 4,
+		signed = false,
+		addr = equal,
+	})?;
+	if (b.op == ast::binop::EQ) {
+		return result;
+	};
+	const negated = new_temp(bld);
+	append(bld.insts, ir::compare {
+		dest = negated,
+		operands = ir::class::W,
+		rel = ir::relation::EQ,
+		left = result,
+		right = 0u64,
+	})?;
+	return negated;
 };
 
 // Adresa posunutá o off bajtů.
@@ -891,6 +1038,9 @@ fn lower_compare(
 	bld: *builder,
 	b: check::binary,
 ) (ir::temp | error | nomem) = {
+	if (is_string(b.left.result)) {
+		return lower_string_compare(bld, b);
+	};
 	const left = operand(bld, b.left)?;
 	const right = operand(bld, b.right)?;
 	const class = class_of(b.left.result)?;
@@ -1126,11 +1276,21 @@ fn relation(op: ast::binop, unsigned: bool) ir::relation = {
 // Velikost hodnoty v paměti v bajtech.
 fn size_of(t: *typesys::_type) size = typesys::dealias(t).layout.bytes;
 
-// Struktura, pole nebo slice, tedy hodnota, která se nevejde do registru.
+// Struktura, pole, slice nebo str, tedy hodnota, která se nevejde do
+// registru.
 fn is_aggregate(t: *typesys::_type) bool = {
 	const r = typesys::dealias(t).repr;
 	return r is typesys::struct_type || r is typesys::array_type
-		|| r is typesys::slice_type;
+		|| r is typesys::slice_type || is_string(t);
+};
+
+fn is_string(t: *typesys::_type) bool = {
+	match (typesys::dealias(t).repr) {
+	case let b: ast::builtin =>
+		return b == ast::builtin::STR;
+	case => void;
+	};
+	return false;
 };
 
 // Celočíselný typ se znaménkem.
@@ -1143,8 +1303,8 @@ fn is_signed(t: *typesys::_type) bool = {
 	return false;
 };
 
-// Jak se hodnota typu t předává funkci: skalár podle třídy, struktura
-// a pole jako agregát.
+// Jak se hodnota typu t předává funkci: skalár podle třídy, ostatní jako
+// agregát.
 fn abi_of(t: *typesys::_type) (ir::class | ir::aggregate | error) = {
 	if (is_aggregate(t)) {
 		return aggregate_of(t);
@@ -1182,6 +1342,7 @@ fn result_class(t: *typesys::_type) (ir::class | void | error) = {
 			return if (typesys::builtin(b).bytes == 8) ir::class::L
 				else ir::class::W;
 		};
+		// str se do registru nevejde
 	case => void;
 	};
 	return "tento návratový typ zatím neumím přeložit": error;

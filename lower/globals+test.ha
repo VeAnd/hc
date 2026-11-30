@@ -4,7 +4,7 @@ use ir;
 	const out = compile("let n: int = 5; fn f() int = { n = 7; return n; };");
 	assert(len(out.data) == 1);
 	assert(out.data[0].symbol == "n");
-	assert(out.data[0].bytes == 4 && out.data[0].value == 5);
+	assert(out.data[0].bytes == 4 && out.data[0].value as u64 == 5);
 	// adresa, zápis, adresa, čtení
 	const insts = out.funcs[0].blocks[0].insts;
 	assert(len(insts) == 4);

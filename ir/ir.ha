@@ -164,12 +164,22 @@ export type func = struct {
 	blocks: []block,
 };
 
-// Globální proměnná s počáteční hodnotou.
+// Počáteční hodnota "str": adresa bajtů, délka a kapacita.
+export type string_header = struct {
+	symbol: str, // data s bajty, prázdný řetězec žádná nemá
+	length: size,
+};
+
+// Bajty řetězce.
+export type text = str;
+
+// Globální data: číslo, hlavička řetězce, nebo bajty řetězce.
 export type data = struct {
 	symbol: str,
 	exported: bool,
-	bytes: size, // 1, 2, 4 nebo 8, zároveň zarovnání
-	value: u64,
+	// zarovnání, u čísla zároveň jeho šířka: 1, 2, 4 nebo 8
+	bytes: size,
+	value: (u64 | string_header | text),
 };
 
 export type program = struct {
