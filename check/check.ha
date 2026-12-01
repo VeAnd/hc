@@ -1,4 +1,5 @@
 use ast;
+use fmt;
 use source;
 use strings;
 use typesys;
@@ -11,6 +12,7 @@ export type status = enum {
 
 export type object = struct {
 	name: str,
+	symbol: str, // jméno ve výstupu, obvykle stejné jako name
 	decl: *ast::decl,
 	sub: *ast::subunit, // kvůli importům: platí jen pro daný soubor
 	status: status,
@@ -60,8 +62,10 @@ fn collect(ctx: *context, sub: *ast::subunit) (void | nomem) = {
 			const t = if (d.decl is ast::decl_type)
 				typesys::new_alias(&ctx.store, name)?
 				else typesys::lookup_invalid(&ctx.store)?;
+			const symbol = symbol_of(ctx, d, name)?;
 			const obj = alloc(object {
 				name = name,
+				symbol = symbol,
 				decl = d,
 				sub = sub,
 				status = status::PENDING,
@@ -74,6 +78,45 @@ fn collect(ctx: *context, sub: *ast::subunit) (void | nomem) = {
 			free(name);
 			report(ctx, d.pos, "redeklarace identifikátoru")?;
 		};
+	};
+};
+
+// Jméno ve výstupu. Části jména s "::" spojí tečka stejně jako v harec,
+// "a::b" je tedy symbol "a.b". Identifikátor tečku obsahovat nemůže, takže
+// se dvě různá jména nesrazí.
+//
+// Přeložený kód sám volá memcmp() a memmove() z knihovny C. Vlastní
+// definice stejného jména proto dostane jiný symbol, aby je nenahradila;
+// číslo za tečkou se s jménem ze zdroje nesrazí. Deklarace bez těla nebo
+// hodnoty dál označuje funkci z knihovny.
+fn symbol_of(
+	ctx: *context,
+	d: *ast::decl,
+	name: str,
+) (str | nomem) = {
+	const id = decl_ident(d);
+	if (len(id) > 1) {
+		return strings::join(".", id...);
+	};
+	if ((name != "memcmp" && name != "memmove") || !is_definition(d)) {
+		return name;
+	};
+	if (d.exported) {
+		report(ctx, d.pos,
+			"toto jméno z knihovny C nelze exportovat, přeložený kód ho sám volá")?;
+	};
+	return fmt::asprintf("{}.0", name);
+};
+
+// Vzniká touto deklarací symbol ve výstupu?
+fn is_definition(d: *ast::decl) bool = {
+	match (d.decl) {
+	case let f: ast::decl_func =>
+		return f.body is *ast::expr;
+	case let g: ast::decl_global =>
+		return g.init is *ast::expr;
+	case =>
+		return false;
 	};
 };
 

@@ -63,7 +63,7 @@ fn resolve_global(
 	obj._type = t;
 	// proměnná vzniká i po chybě, ať nepřibývají další hlášení
 	obj.global_var = alloc(variable {
-		name = obj.name,
+		name = obj.symbol, // u globální proměnné slouží jako symbol
 		_type = t,
 		is_const = g.is_const,
 		is_global = true,
@@ -94,7 +94,7 @@ fn resolve_global(
 		return;
 	};
 	append(ctx.globals, global {
-		symbol = obj.name, // TODO: mangling jmen s "::"
+		symbol = obj.symbol,
 		exported = obj.decl.exported,
 		_type = t,
 		value = value,

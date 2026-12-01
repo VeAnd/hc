@@ -47,6 +47,25 @@ run() {
 	fi
 }
 
+# program jméno kód: totéž pro program s vlastní funkcí "main", bez wrap.c.
+program() {
+	if ! ./hc "tests/$1.hc" >"$tmp/$1.ssa"; then
+		fail "$1" "selhal hc"
+	elif ! "$QBE" -o "$tmp/$1.s" "$tmp/$1.ssa"; then
+		fail "$1" "selhalo qbe"
+	elif ! "$CC" -o "$tmp/$1" "$tmp/$1.s"; then
+		fail "$1" "selhalo cc"
+	else
+		"$tmp/$1"
+		status=$?
+		if [ "$status" -eq "$2" ]; then
+			ok "$1"
+		else
+			fail "$1" "návratový kód $status, očekáván $2"
+		fi
+	fi
+}
+
 # reject jméno: hc musí ohlásit chyby a skončit s kódem 1
 reject() {
 	./hc "tests/$1.hc" >/dev/null 2>&1
@@ -82,6 +101,9 @@ run slicebounds 134
 run values 42
 run abi 42
 run strings 42
+run names 42
+run clib 42
+program exitcode 0
 
 reject answer6
 reject answer7
@@ -96,6 +118,7 @@ reject structs
 reject indices
 reject slicing
 reject stringerrors
+reject reserved
 
 if [ "$failed" -ne 0 ]; then
 	echo "neprošlo: $failed"

@@ -616,7 +616,7 @@ fn check_call(
 		pos = pos,
 		result = signature.result,
 		terminates = false,
-		value = call { symbol = obj.name, args = args },
+		value = call { symbol = obj.symbol, args = args },
 	})?;
 };
 

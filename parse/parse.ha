@@ -81,6 +81,9 @@ fn use_decl(p: *parser) (ast::import | lex::error | nomem) = {
 		if (len(path) != 1) {
 			return fail(p, "alias musí být jednoduché jméno");
 		};
+		if (is_reserved(path[0])) {
+			return fail(p, RESERVED);
+		};
 		bindings = path[0]: ast::import_alias;
 		path = ident(p)?;
 	};
@@ -107,17 +110,17 @@ fn decl_stmt(
 
 	for (true) {
 		const pos = p.tok.pos;
-		const name = ident(p)?;
+		const id = declared_ident(p)?;
 		const d = ast::decl {
 			pos = pos,
 			exported = exported,
 			decl = switch (keyword) {
 			case lex::kind::DEF =>
-				yield def_decl(p, name)?;
+				yield def_decl(p, id)?;
 			case lex::kind::TYPE =>
-				yield type_decl(p, name)?;
+				yield type_decl(p, id)?;
 			case =>
-				yield global_decl(p, name,
+				yield global_decl(p, id,
 					keyword == lex::kind::CONST)?;
 			},
 		};
@@ -141,7 +144,7 @@ fn func_decl(
 	const start = p.tok.pos;
 	want(p, lex::kind::FN, "očekáváno 'fn'")?;
 	const pos = p.tok.pos;
-	const name = ident(p)?;
+	const id = declared_ident(p)?;
 	want(p, lex::kind::LPAREN, "očekávána '('")?;
 	const params = parameters(p)?;
 	const result = type_ref(p)?;
@@ -158,7 +161,7 @@ fn func_decl(
 		pos = pos,
 		exported = exported,
 		decl = ast::decl_func {
-			ident = name,
+			ident = id,
 			prototype = prototype,
 			body = body,
 		},
@@ -169,13 +172,12 @@ fn func_decl(
 fn parameters(p: *parser) ([]ast::param | lex::error | nomem) = {
 	let params: []ast::param = [];
 	for (p.tok.kind != lex::kind::RPAREN) {
-		const name = want(p, lex::kind::IDENT,
-			"očekáváno jméno parametru")?;
+		const param = simple_name(p, "očekáváno jméno parametru")?;
 		want(p, lex::kind::COLON, "očekávána ':'")?;
 		const t = type_ref(p)?;
 		append(params, ast::param {
-			pos = name.pos,
-			name = name.text,
+			pos = param.pos,
+			name = param.text,
 			_type = t,
 		})?;
 		if (!accept(p, lex::kind::COMMA)?) {
@@ -281,12 +283,12 @@ fn struct_type(p: *parser) (*ast::_type | lex::error | nomem) = {
 	want(p, lex::kind::LBRACE, "očekávána '{'")?;
 	let fields: []ast::field = [];
 	for (true) {
-		const name = want(p, lex::kind::IDENT, "očekáváno jméno pole")?;
+		const field = simple_name(p, "očekáváno jméno pole")?;
 		want(p, lex::kind::COLON, "očekávána ':'")?;
 		const t = type_ref(p)?;
 		append(fields, ast::field {
-			pos = name.pos,
-			name = name.text,
+			pos = field.pos,
+			name = field.text,
 			_type = t,
 		})?;
 		if (!accept(p, lex::kind::COMMA)?) {
@@ -514,14 +516,13 @@ fn postfix(p: *parser) (ast::expr | lex::error | nomem) = {
 			result = subscript(p, pos, result)?;
 		case lex::kind::DOT =>
 			const pos = advance(p)?.pos;
-			const name = want(p, lex::kind::IDENT,
-				"očekáváno jméno pole")?;
+			const field = simple_name(p, "očekáváno jméno pole")?;
 			const object = alloc(result)?;
 			result = ast::expr {
 				pos = pos,
 				repr = ast::member {
 					object = object,
-					name = name.text,
+					name = field.text,
 				},
 			};
 		case =>
@@ -673,12 +674,12 @@ fn struct_literal(
 	want(p, lex::kind::LBRACE, "očekávána '{'")?;
 	let fields: []ast::field_value = [];
 	for (true) {
-		const name = want(p, lex::kind::IDENT, "očekáváno jméno pole")?;
+		const field = simple_name(p, "očekáváno jméno pole")?;
 		want(p, lex::kind::EQUAL, "očekáváno '='")?;
 		const value = alloc(expr(p)?)?;
 		append(fields, ast::field_value {
-			pos = name.pos,
-			name = name.text,
+			pos = field.pos,
+			name = field.text,
 			value = value,
 		})?;
 		if (!accept(p, lex::kind::COMMA)?) {
@@ -850,7 +851,7 @@ fn statement(p: *parser) (ast::expr | lex::error | nomem) = {
 fn local_binding(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	const is_const = advance(p)?.kind == lex::kind::CONST;
-	const name = want(p, lex::kind::IDENT, "očekáváno jméno proměnné")?;
+	const var_name = simple_name(p, "očekáváno jméno proměnné")?;
 	want(p, lex::kind::COLON, "typ proměnné je zatím povinný")?;
 	const t = type_ref(p)?;
 	want(p, lex::kind::EQUAL, "očekáváno '='")?;
@@ -858,7 +859,7 @@ fn local_binding(p: *parser) (ast::expr | lex::error | nomem) = {
 	return ast::expr {
 		pos = pos,
 		repr = ast::binding {
-			name = name.text,
+			name = var_name.text,
 			is_const = is_const,
 			_type = t,
 			init = value,

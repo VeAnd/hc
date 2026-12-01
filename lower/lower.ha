@@ -30,6 +30,7 @@ type builder = struct {
 	slots: []slot,
 	break_label: str, // cíle skoků v nejvnitřnější smyčce
 	continue_label: str,
+	is_main: bool, // překládáme funkci "main"
 };
 
 export fn program(
@@ -60,7 +61,12 @@ export fn program(
 		};
 		const signature = typesys::dealias(f._type).repr
 			as typesys::func_type;
-		const returns = result_abi(signature.result)?;
+		// "main" je void, ale C si z ní čte návratový kód
+		const is_main = f.symbol == "main";
+		let returns = result_abi(signature.result)?;
+		if (is_main) {
+			returns = ir::class::W;
+		};
 		let bld = builder {
 			out = &result,
 			allocs = [],
@@ -72,15 +78,16 @@ export fn program(
 			slots = [],
 			break_label = "",
 			continue_label = "",
+			is_main = is_main,
 		};
 		const params = lower_params(&bld, f.params)?;
 		const value = lower_expr(&bld, body)?;
 		if (!body.terminates) {
-			close_block(&bld, ir::ret { value = value })?;
+			close_return(&bld, value)?;
 		};
 		hoist_slots(&bld)?;
 		append(result.funcs, ir::func {
-			symbol = f.symbol, // TODO: mangling jmen s "::"
+			symbol = f.symbol,
 			exported = f.exported,
 			params = params,
 			result = returns,
@@ -987,7 +994,7 @@ fn lower_call(
 	case let class: ir::class =>
 		const dest = new_temp(bld);
 		append(bld.insts, ir::call {
-			symbol = c.symbol, // TODO: mangling jmen s "::"
+			symbol = c.symbol,
 			args = args,
 			result = ir::call_result { dest = dest, class = class },
 		})?;
@@ -1031,7 +1038,19 @@ fn lower_return(
 	case null =>
 		yield void;
 	};
-	close_block(bld, ir::ret { value = value })?;
+	close_return(bld, value)?;
+};
+
+// Ukončí blok návratem z funkce. "main" vždy skončí s kódem 0.
+fn close_return(
+	bld: *builder,
+	value: (u64 | ir::temp | void),
+) (void | nomem) = {
+	let result = value;
+	if (bld.is_main) {
+		result = 0u64;
+	};
+	close_block(bld, ir::ret { value = result })?;
 };
 
 fn lower_compare(
@@ -1197,7 +1216,7 @@ fn address_of(
 	const dest = new_temp(bld);
 	append(bld.insts, ir::symbol_addr {
 		dest = dest,
-		symbol = target.name, // TODO: mangling jmen s "::"
+		symbol = target.name,
 	})?;
 	return dest;
 };

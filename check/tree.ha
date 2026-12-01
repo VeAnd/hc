@@ -236,7 +236,7 @@ fn check_func(
 	case null => void;
 	};
 	append(ctx.funcs, func {
-		symbol = obj.name,
+		symbol = obj.symbol,
 		exported = obj.decl.exported,
 		_type = obj._type,
 		params = params,

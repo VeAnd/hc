@@ -46,10 +46,17 @@ export fn next(l: *lexer) (token | error) = {
 				msg = "neplatné číslo",
 			}: error;
 		};
+		const number = text(l, start);
+		if (len(number) > 1 && strings::hasprefix(number, "0")) {
+			return source::diag {
+				at = pos,
+				msg = "číslo nesmí začínat nulou",
+			}: error;
+		};
 		return token {
 			kind = kind::NUMBER,
 			pos = pos,
-			text = text(l, start),
+			text = number,
 		};
 	};
 
