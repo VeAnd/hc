@@ -33,8 +33,9 @@ export type alias_type = struct {
 
 // Typ funkce.
 export type func_type = struct {
-	params: []*_type,
+	params: []*_type, // u "a: T..." je poslední typ "[]T"
 	result: *_type,
+	variadism: ast::variadism,
 };
 
 // Zástupný typ po chybě.
@@ -149,11 +150,12 @@ export fn lookup_func(
 	s: *store,
 	params: []*_type,
 	result: *_type,
+	variadism: ast::variadism,
 ) (*_type | nomem) = {
 	for (let t .. s.types) {
 		match (t.repr) {
 		case let other: func_type =>
-			if (other.result == result
+			if (other.result == result && other.variadism == variadism
 					&& same_types(other.params, params)) {
 				free(params);
 				return t;
@@ -164,6 +166,7 @@ export fn lookup_func(
 	return add(s, unknown(), func_type {
 		params = params,
 		result = result,
+		variadism = variadism,
 	});
 };
 

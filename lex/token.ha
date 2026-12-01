@@ -19,6 +19,8 @@ export type kind = enum {
 	TRUE,
 	TYPE,
 	USE,
+	// atributy
+	ATTR_SYMBOL, // @symbol
 	// interpunkce
 	AMPERSAND, // &
 	AND_AND, // &&
@@ -27,6 +29,7 @@ export type kind = enum {
 	DOT, // .
 	DOUBLE_COLON, // ::
 	DOUBLE_DOT, // ..
+	ELLIPSIS, // ...
 	EQUAL, // =
 	EQUAL_EQUAL, // ==
 	EXCLAMATION, // !

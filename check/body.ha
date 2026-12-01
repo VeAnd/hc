@@ -592,29 +592,25 @@ fn check_call(
 	case =>
 		return;
 	};
-	if (len(c.args) != len(signature.params)) {
-		report(ctx, pos, "nesprávný počet argumentů")?;
+	const args = match (check_arguments(ctx, pos, c, signature)?) {
+	case let x: []*expr =>
+		yield x;
+	case void =>
 		return;
 	};
-
-	let args: []*expr = [];
-	let failed = false;
-	for (let i = 0z; i < len(c.args); i += 1) {
-		match (check_expr(ctx, c.args[i], signature.params[i])?) {
-		case let x: *expr =>
-			append(args, x)?;
-		case void =>
-			failed = true;
-		};
-	};
-	if (failed) {
-		return;
-	};
+	const c_fixed: (size | void) =
+		if (signature.variadism == ast::variadism::C)
+			len(signature.params)
+		else void;
 	return alloc(expr {
 		pos = pos,
 		result = signature.result,
 		terminates = false,
-		value = call { symbol = obj.symbol, args = args },
+		value = call {
+			symbol = obj.symbol,
+			args = args,
+			fixed = c_fixed,
+		},
 	})?;
 };
 

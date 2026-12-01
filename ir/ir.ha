@@ -91,6 +91,8 @@ export type call = struct {
 	symbol: str,
 	args: []arg,
 	result: (call_result | void),
+	// volá se funkce s "..." jako v C: tolik argumentů je pevných
+	fixed: (size | void),
 };
 
 // Podmínky podle QBE, "S" se znaménkem, "U" bez.
@@ -161,6 +163,7 @@ export type func = struct {
 	exported: bool,
 	params: []param,
 	result: (class | aggregate | void),
+	variadic: bool, // za parametry je "..." jako v C
 	blocks: []block,
 };
 

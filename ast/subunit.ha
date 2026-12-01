@@ -20,6 +20,7 @@ export type builtin = enum {
 	SIZE,
 	STR,
 	VOID,
+	OPAQUE, // hodnotu nemá, má smysl jen za ukazatelem
 	UINT,
 	I8,
 	I16,
@@ -66,9 +67,17 @@ export type param = struct {
 	_type: *_type,
 };
 
+// Proměnný počet argumentů
+export type variadism = enum {
+	NONE,
+	HARE, // "a: T...", poslední parametr, ve funkci má typ "[]T"
+	C, // "..." za parametry, jako v jazyce C
+};
+
 export type func_type = struct {
-	params: []param,
+	params: []param, // typ "a: T..." je zde "T"
 	result: *_type,
+	variadism: variadism,
 };
 
 export type _type = struct {
@@ -205,6 +214,7 @@ export type assign = struct {
 export type call = struct {
 	callee: *expr,
 	args: []*expr,
+	spread: bool, // za posledním argumentem je "..."
 };
 
 // "if" i "else" jsou klíčová slova.
@@ -261,6 +271,7 @@ export type decl_func = struct {
 export type decl = struct {
 	pos: source::pos,
 	exported: bool,
+	symbol: str, // z "@symbol", prázdný: atribut tam není
 	decl: (decl_const | decl_global | decl_type | decl_func),
 };
 

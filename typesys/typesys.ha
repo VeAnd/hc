@@ -31,14 +31,15 @@ export fn builtin(b: ast::builtin) layout = {
 		yield layout { bytes = 8, alignment = 8 };
 	case ast::builtin::STR => // data, délka, kapacita
 		yield layout { bytes = 24, alignment = 8 };
-	case ast::builtin::VOID =>
+	case ast::builtin::VOID, ast::builtin::OPAQUE =>
 		yield unknown();
 	};
 };
 
 export fn is_integer(b: ast::builtin) bool = {
 	switch (b) {
-	case ast::builtin::BOOL, ast::builtin::STR, ast::builtin::VOID =>
+	case ast::builtin::BOOL, ast::builtin::STR, ast::builtin::VOID,
+			ast::builtin::OPAQUE =>
 		return false;
 	case =>
 		return true;

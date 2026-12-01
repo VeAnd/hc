@@ -63,6 +63,9 @@ export fn next(l: *lexer) (token | error) = {
 	if (r == '"' || r == '`') {
 		return string_token(l, pos, start);
 	};
+	if (r == '@') {
+		return attribute(l, pos, start);
+	};
 
 	const k = switch (r) {
 	case ':' =>
@@ -70,7 +73,7 @@ export fn next(l: *lexer) (token | error) = {
 	case ',' =>
 		yield kind::COMMA;
 	case '.' =>
-		yield follow(l, '.', kind::DOUBLE_DOT, kind::DOT);
+		yield dots(l);
 	case '=' =>
 		yield follow(l, '=', kind::EQUAL_EQUAL, kind::EQUAL);
 	case '<' =>
@@ -172,6 +175,29 @@ fn colon(l: *lexer) kind = {
 	};
 	advance(l);
 	return kind::DOUBLE_COLON;
+};
+
+// ".", ".." nebo "..."
+fn dots(l: *lexer) kind = {
+	if (follow(l, '.', kind::DOUBLE_DOT, kind::DOT) == kind::DOT) {
+		return kind::DOT;
+	};
+	return follow(l, '.', kind::ELLIPSIS, kind::DOUBLE_DOT);
+};
+
+// Atribut tvoří "@" a jméno hned za ním.
+fn attribute(l: *lexer, pos: source::pos, start: size) (token | error) = {
+	for (is_name(peek(l))) {
+		advance(l);
+	};
+	const word = text(l, start);
+	if (word != "@symbol") {
+		return source::diag {
+			at = pos,
+			msg = "neznámý atribut",
+		}: error;
+	};
+	return token { kind = kind::ATTR_SYMBOL, pos = pos, text = word };
 };
 
 // Dvouznakový token, pokud následuje second, jinak jednoznakový.

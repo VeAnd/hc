@@ -41,6 +41,7 @@ use memio;
 			dest = ir::temp { id = 0 },
 			class = ir::class::W,
 		},
+		fixed = void,
 	}];
 	let blocks = [ir::block {
 		label = "start",
@@ -93,6 +94,7 @@ fn check_text(blocks: []ir::block, expected: str) void = {
 		exported = true,
 		params = [],
 		result = ir::class::W,
+		variadic = false,
 		blocks = blocks,
 	}];
 	let p = ir::program { data = [], funcs = funcs[..] };
@@ -216,6 +218,7 @@ fn check_text(blocks: []ir::block, expected: str) void = {
 			dest = ir::temp { id = 1 },
 			class = shape,
 		},
+		fixed = void,
 	}];
 	let blocks = [ir::block {
 		label = "start",
@@ -227,6 +230,7 @@ fn check_text(blocks: []ir::block, expected: str) void = {
 		exported = false,
 		params = params[..],
 		result = shape,
+		variadic = false,
 		blocks = blocks[..],
 	}];
 	let p = ir::program { data = [], funcs = funcs[..] };
@@ -237,4 +241,67 @@ fn check_text(blocks: []ir::block, expected: str) void = {
 	// typ se definuje jen jednou
 	assert(memio::string(&out)!
 		== "type :agg.4.12 = align 4 { w 3 }\nfunction :agg.4.12 $f(:agg.4.12 %t0) {\n@start\n\t%t1 =:agg.4.12 call $g(:agg.4.12 %t0)\n\tret %t1\n}\n");
+};
+
+@test fn variadic() void = {
+	let args: [_]ir::arg = [
+		ir::arg { class = ir::class::L, value = 1u64 },
+		ir::arg { class = ir::class::W, value = 2u64 },
+	];
+	let insts: [_]ir::inst = [
+		ir::call {
+			symbol = "f",
+			args = args[..],
+			result = void,
+			fixed = 1z,
+		},
+		ir::call {
+			symbol = "f",
+			args = args[..1],
+			result = void,
+			fixed = 1z,
+		},
+		ir::call {
+			symbol = "g",
+			args = [],
+			result = void,
+			fixed = 0z,
+		},
+		ir::call {
+			symbol = "g",
+			args = args[1..],
+			result = void,
+			fixed = 0z,
+		},
+	];
+	let blocks = [ir::block {
+		label = "start",
+		insts = insts[..],
+		jump = ir::ret { value = void },
+	}];
+	let params: [_]ir::param = [ir::param {
+		temp = ir::temp { id = 0 },
+		class = ir::class::W,
+	}];
+	let funcs = [ir::func {
+		symbol = "v",
+		exported = false,
+		params = params[..],
+		result = void,
+		variadic = true,
+		blocks = blocks[..],
+	}, ir::func {
+		symbol = "w",
+		exported = false,
+		params = [],
+		result = void,
+		variadic = true,
+		blocks = blocks[..0],
+	}];
+	let p = ir::program { data = [], funcs = funcs[..] };
+
+	let out = memio::dynamic();
+	defer io::close(&out)!;
+	emit(&out, &p)!;
+	assert(memio::string(&out)! == "function $v(w %t0, ...) {\n@start\n\tcall $f(l 1, ..., w 2)\n\tcall $f(l 1, ...)\n\tcall $g(...)\n\tcall $g(..., w 2)\n\tret\n}\nfunction $w(...) {\n}\n");
 };

@@ -138,6 +138,8 @@ export type access = struct {
 export type call = struct {
 	symbol: str,
 	args: []*expr,
+	// u "..." jako v C počet pevných argumentů, ostatní jsou navíc
+	fixed: (size | void),
 };
 
 export type if_expr = struct {
@@ -188,8 +190,8 @@ fn check_func(
 		return;
 	};
 	const result = signature.result;
-	// pravidlo platí jen v kořenovém modulu
-	if (len(ctx.ns) == 0 && obj.name == "main") {
+	// pravidlo se týká symbolu "main", tedy funkce volané při spuštění
+	if (obj.symbol == "main") {
 		if (!obj.decl.exported || len(signature.params) != 0
 				|| !fits(void, result)) {
 			report(ctx, obj.decl.pos,
@@ -252,6 +254,23 @@ fn check_expr(
 ) (*expr | void | nomem) = {
 	if (typesys::dealias(expected).repr is typesys::invalid) {
 		return; // chyba už byla ohlášena
+	};
+	if (is_opaque_pointer(expected)) {
+		// "*opaque" přijme bez přetypování každý ukazatel
+		match (infer(ctx, e)?) {
+		case let t: *typesys::_type =>
+			if (t != expected && is_pointer(t)) {
+				let result = match (check_expr(ctx, e, t)?) {
+				case let x: *expr =>
+					yield x;
+				case void =>
+					return;
+				};
+				result.result = expected;
+				return result;
+			};
+		case void => void;
+		};
 	};
 	return match (e.repr) {
 	case let n: u64 =>
@@ -465,7 +484,8 @@ fn check_unary(
 	})?;
 };
 
-// "x: t": mezi celočíselnými typy, nebo mezi typem a jeho aliasem.
+// "x: t": mezi celočíselnými typy, mezi libovolnými ukazateli, nebo mezi
+// typem a jeho aliasem.
 fn check_cast(
 	ctx: *context,
 	pos: source::pos,
@@ -490,6 +510,7 @@ fn check_cast(
 		return;
 	};
 	if (!(is_integer(from) && is_integer(target))
+			&& !(is_pointer(from) && is_pointer(target))
 			&& typesys::dealias(from) != typesys::dealias(target)) {
 		report(ctx, pos, "takto přetypovat nelze")?;
 		return;
@@ -626,6 +647,11 @@ fn check_pointer(
 	if (typesys::dealias(referent).repr is typesys::invalid) {
 		return;
 	};
+	if (is_opaque(referent)) {
+		report(ctx, pos,
+			"'*opaque' nelze dereferencovat, nejdřív ho přetypujte")?;
+		return;
+	};
 	if (!is_storable(referent)) {
 		report(ctx, pos,
 			"přes ukazatel zatím jen čísla, bool, řetězce, ukazatele, struktury, pole a slicy")?;
@@ -647,8 +673,20 @@ fn check_comparison(
 	};
 	// typ operandů určí ten z nich, který ho má; jinak int
 	let hint = infer(ctx, b.left)?;
-	if (hint is void) {
+	match (hint) {
+	case void =>
 		hint = infer(ctx, b.right)?;
+	case let left: *typesys::_type =>
+		// "*T" se s "*opaque" porovná na kterékoli straně
+		if (is_pointer(left) && !is_opaque_pointer(left)) {
+			match (infer(ctx, b.right)?) {
+			case let right: *typesys::_type =>
+				if (is_opaque_pointer(right)) {
+					hint = right;
+				};
+			case void => void;
+			};
+		};
 	};
 	const t = match (hint) {
 	case let t: *typesys::_type =>
@@ -858,6 +896,30 @@ fn referent_of(t: *typesys::_type) (*typesys::_type | void) = {
 	case =>
 		return;
 	};
+};
+
+fn is_opaque(t: *typesys::_type) bool = {
+	match (typesys::dealias(t).repr) {
+	case let b: ast::builtin =>
+		return b == ast::builtin::OPAQUE;
+	case => void;
+	};
+	return false;
+};
+
+// Ukazatel zapsaný jako "*opaque". Ukazatel na pojmenovaný typ, který je
+// opaque, se za něj nepovažuje.
+fn is_opaque_pointer(t: *typesys::_type) bool = {
+	match (referent_of(t)) {
+	case let r: *typesys::_type =>
+		match (r.repr) {
+		case let b: ast::builtin =>
+			return b == ast::builtin::OPAQUE;
+		case => void;
+		};
+	case void => void;
+	};
+	return false;
 };
 
 // Typy, které se vejdou do jednoho registru a umíme je uložit.

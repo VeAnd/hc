@@ -95,10 +95,10 @@ fn collect(ctx: *context, sub: *ast::subunit) (void | nomem) = {
 	};
 };
 
-// Jméno ve výstupu. Části jména s "::" spojí tečka stejně jako v harec,
-// "a::b" je tedy symbol "a.b". Jméno bez "::" dostane před sebe jméno
-// překládaného modulu, "f" v modulu "m" je "m.f". Identifikátor tečku
-// obsahovat nemůže.
+// Jméno ve výstupu. "@symbol" ho určuje celé. Jinak části jména s "::" spojí
+// tečka stejně jako v harec, "a::b" je tedy symbol "a.b". Jméno bez "::"
+// dostane před sebe jméno překládaného modulu, "f" v modulu "m" je "m.f".
+// Identifikátor tečku obsahovat nemůže.
 //
 // Přeložený kód sám volá memcmp() a memmove() z knihovny C. Vlastní
 // definice stejného jména proto dostane jiný symbol, aby je nenahradila;
@@ -109,6 +109,9 @@ fn symbol_of(
 	d: *ast::decl,
 	name: str,
 ) (str | nomem) = {
+	if (d.symbol != "") {
+		return d.symbol;
+	};
 	const id = decl_ident(d);
 	if (len(id) > 1) {
 		return strings::join(".", id...);
@@ -238,11 +241,16 @@ fn walk_func(
 				report(ctx, p.pos, "duplicitní jméno parametru")?;
 			};
 		};
-		const t = walk_type(ctx, p._type, false)?;
+		let t = walk_type(ctx, p._type, false)?;
+		// "a: T..." se uvnitř funkce chová jako "a: []T"
+		if (ft.variadism == ast::variadism::HARE
+				&& i == len(ft.params) - 1) {
+			t = typesys::lookup_slice(&ctx.store, t)?;
+		};
 		append(params, t)?;
 	};
 	const result = walk_type(ctx, ft.result, false)?;
-	return typesys::lookup_func(&ctx.store, params, result);
+	return typesys::lookup_func(&ctx.store, params, result, ft.variadism);
 };
 
 fn walk_struct(
@@ -258,6 +266,9 @@ fn walk_struct(
 			};
 		};
 		const member = walk_type(ctx, f._type, false)?;
+		if (is_opaque(member)) {
+			report(ctx, f.pos, "pole nemůže mít typ opaque")?;
+		};
 		append(fields, typesys::field {
 			name = f.name,
 			off = 0,

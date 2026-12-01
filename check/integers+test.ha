@@ -29,7 +29,7 @@
 @test fn cast_errors() void = {
 	assert(error_count("fn f(a: int) u8 = a: u16;") == 1);
 	assert(error_count("fn f(a: bool) int = a: int;") == 1);
-	assert(error_count("fn f(p: *int) *u8 = p: *u8;") == 1);
+	assert(error_count("fn f(p: *int) int = p: int;") == 1);
 	assert(error_count("fn f(a: int) int = a: neznamy;") == 1);
 	// chyba v typu se ohlásí jen jednou, i když ho hledá porovnání
 	assert(error_count("fn f(a: int) bool = a: neznamy == 1;") == 1);

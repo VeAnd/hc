@@ -11,6 +11,7 @@ use source;
 	let decls = [ast::decl {
 		pos = source::pos { ... },
 		exported = false,
+		symbol = "",
 		decl = ast::decl_type { ident = id[..], _type = &t },
 	}];
 	let subs = [ast::subunit { imports = [], decls = decls[..] }];

@@ -24,3 +24,21 @@
 	assert(error_count("export let memmove: int = 1;") == 1);
 	assert(error_count("export fn memcmp() void;") == 0);
 };
+
+@test fn symbol_replaces_name() void = {
+	let ctx = context { ... };
+	run(&ctx, "@symbol(\"puts\") fn c::print(x: int) void; @symbol(\"x.y\") let v: int = 1; fn f() void = c::print(v);");
+	assert(len(ctx.diags) == 0);
+	assert(ctx.globals[0].symbol == "x.y");
+	const body = ctx.funcs[1].body as *expr;
+	assert((body.value as call).symbol == "puts");
+};
+
+@test fn symbol_main() void = {
+	// pravidlo pro "main" se řídí symbolem, ne jménem
+	assert(error_count("@symbol(\"main\") fn start() void = void;") == 1);
+	assert(error_count(
+		"export @symbol(\"main\") fn start() void = void;") == 0);
+	assert(error_count(
+		"export @symbol(\"other\") fn main() int = 1;") == 0);
+};

@@ -91,6 +91,7 @@ export fn program(
 			exported = f.exported,
 			params = params,
 			result = returns,
+			variadic = signature.variadism == ast::variadism::C,
 			blocks = bld.blocks,
 		})?;
 	};
@@ -506,6 +507,7 @@ fn lower_string_compare(
 			dest = difference,
 			class = ir::class::W,
 		},
+		fixed = void,
 	})?;
 	const same_bytes = new_temp(bld);
 	append(bld.insts, ir::compare {
@@ -812,6 +814,7 @@ fn check_bounds(
 		symbol = "abort",
 		args = [],
 		result = void,
+		fixed = void,
 	})?;
 	// abort() se nevrací, skok jen formálně ukončuje blok
 	close_block(bld, ir::jmp { target = ok_label })?;
@@ -841,6 +844,7 @@ fn copy_aggregate(
 			symbol = "memmove",
 			args = args,
 			result = void,
+			fixed = void,
 		})?;
 		return;
 	};
@@ -997,6 +1001,7 @@ fn lower_call(
 			symbol = c.symbol,
 			args = args,
 			result = ir::call_result { dest = dest, class = class },
+			fixed = c.fixed,
 		})?;
 		// funkce v C nemusí horní bity úzkého výsledku vyplnit
 		return normalize(bld, t, dest);
@@ -1007,6 +1012,7 @@ fn lower_call(
 			symbol = c.symbol,
 			args = args,
 			result = ir::call_result { dest = dest, class = shape },
+			fixed = c.fixed,
 		})?;
 		return dest;
 	case void =>
@@ -1014,6 +1020,7 @@ fn lower_call(
 			symbol = c.symbol,
 			args = args,
 			result = void,
+			fixed = c.fixed,
 		})?;
 	};
 };

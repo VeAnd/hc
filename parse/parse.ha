@@ -1,4 +1,5 @@
 // Rekurzivní sestup. AST si jména půjčuje ze zdrojových dat.
+use ascii;
 use ast;
 use lex;
 use source;
@@ -136,8 +137,16 @@ fn decl_stmt(
 	u: *ast::subunit,
 ) (void | lex::error | nomem) = {
 	const exported = accept(p, lex::kind::EXPORT)?;
+	let symbol = "";
+	if (accept(p, lex::kind::ATTR_SYMBOL)?) {
+		symbol = symbol_name(p)?;
+	};
 	if (p.tok.kind == lex::kind::FN) {
-		return func_decl(p, u, exported);
+		return func_decl(p, u, exported, symbol);
+	};
+	if (symbol != "" && (p.tok.kind == lex::kind::DEF
+			|| p.tok.kind == lex::kind::TYPE)) {
+		return fail(p, "'@symbol' patří jen k fn, let a const");
 	};
 	const keyword = switch (p.tok.kind) {
 	case lex::kind::DEF, lex::kind::TYPE, lex::kind::LET,
@@ -153,6 +162,7 @@ fn decl_stmt(
 		const d = ast::decl {
 			pos = pos,
 			exported = exported,
+			symbol = symbol,
 			decl = switch (keyword) {
 			case lex::kind::DEF =>
 				yield def_decl(p, id)?;
@@ -170,8 +180,46 @@ fn decl_stmt(
 		if (p.tok.kind == lex::kind::SEMICOLON) {
 			break;
 		};
+		if (symbol != "") {
+			return fail(p, "'@symbol' platí jen pro jedno jméno");
+		};
 	};
 	want(p, lex::kind::SEMICOLON, "očekáván středník")?;
+};
+
+// "(\"jméno\")" za "@symbol". Jméno se použije ve výstupu beze změny, proto
+// v něm smějí být jen znaky, které přijme QBE i assembler.
+fn symbol_name(p: *parser) (str | lex::error | nomem) = {
+	want(p, lex::kind::LPAREN, "očekávána '('")?;
+	if (p.tok.kind != lex::kind::STRING) {
+		return fail(p, "očekáván řetězec se jménem symbolu");
+	};
+	const literal = string_literal(p)?;
+	const name = (literal.repr as ast::string_literal).value;
+	if (!is_symbol(name)) {
+		return source::diag {
+			at = literal.pos,
+			msg = "neplatné jméno symbolu",
+		}: lex::error;
+	};
+	want(p, lex::kind::RPAREN, "očekávána ')'")?;
+	return name;
+};
+
+// Písmena, číslice, "_", "$" a "."; na začátku nesmí být číslice ani "$".
+fn is_symbol(name: str) bool = {
+	const bytes = strings::toutf8(name);
+	if (len(bytes) == 0 || ascii::isdigit(bytes[0]: u32: rune)
+			|| bytes[0] == '$') {
+		return false;
+	};
+	for (let b .. bytes) {
+		const r = b: u32: rune;
+		if (!ascii::isalnum(r) && r != '_' && r != '$' && r != '.') {
+			return false;
+		};
+	};
+	return true;
 };
 
 // "fn add(a: int, b: int) int = a + b;"
@@ -179,13 +227,14 @@ fn func_decl(
 	p: *parser,
 	u: *ast::subunit,
 	exported: bool,
+	symbol: str,
 ) (void | lex::error | nomem) = {
 	const start = p.tok.pos;
 	want(p, lex::kind::FN, "očekáváno 'fn'")?;
 	const pos = p.tok.pos;
 	const id = declared_ident(p)?;
 	want(p, lex::kind::LPAREN, "očekávána '('")?;
-	const params = parameters(p)?;
+	const (params, variadism) = parameters(p)?;
 	const result = type_ref(p)?;
 	let body: nullable *ast::expr = null;
 	if (accept(p, lex::kind::EQUAL)?) {
@@ -194,11 +243,16 @@ fn func_decl(
 	want(p, lex::kind::SEMICOLON, "očekáván středník")?;
 	const prototype = alloc(ast::_type {
 		pos = start,
-		repr = ast::func_type { params = params, result = result },
+		repr = ast::func_type {
+			params = params,
+			result = result,
+			variadism = variadism,
+		},
 	})?;
 	append(u.decls, ast::decl {
 		pos = pos,
 		exported = exported,
+		symbol = symbol,
 		decl = ast::decl_func {
 			ident = id,
 			prototype = prototype,
@@ -207,10 +261,18 @@ fn func_decl(
 	})?;
 };
 
-// Parametry včetně koncové ")". Za posledním smí být čárka.
-fn parameters(p: *parser) ([]ast::param | lex::error | nomem) = {
+// Parametry včetně koncové ")". Za posledním smí být čárka, ale ne za "..."
+// a "a: T...".
+fn parameters(
+	p: *parser,
+) (([]ast::param, ast::variadism) | lex::error | nomem) = {
 	let params: []ast::param = [];
+	let variadism = ast::variadism::NONE;
 	for (p.tok.kind != lex::kind::RPAREN) {
+		if (accept(p, lex::kind::ELLIPSIS)?) {
+			variadism = ast::variadism::C;
+			break;
+		};
 		const param = simple_name(p, "očekáváno jméno parametru")?;
 		want(p, lex::kind::COLON, "očekávána ':'")?;
 		const t = type_ref(p)?;
@@ -219,12 +281,16 @@ fn parameters(p: *parser) ([]ast::param | lex::error | nomem) = {
 			name = param.text,
 			_type = t,
 		})?;
+		if (accept(p, lex::kind::ELLIPSIS)?) {
+			variadism = ast::variadism::HARE;
+			break;
+		};
 		if (!accept(p, lex::kind::COMMA)?) {
 			break;
 		};
 	};
 	want(p, lex::kind::RPAREN, "očekávána ')'")?;
-	return params;
+	return (params, variadism);
 };
 
 fn def_decl(
@@ -357,6 +423,8 @@ fn named(id: ast::ident) (ast::builtin | ast::name) = {
 			return ast::builtin::STR;
 		case "void" =>
 			return ast::builtin::VOID;
+		case "opaque" =>
+			return ast::builtin::OPAQUE;
 		case "uint" =>
 			return ast::builtin::UINT;
 		case "i8" =>
@@ -541,13 +609,14 @@ fn postfix(p: *parser) (ast::expr | lex::error | nomem) = {
 		switch (p.tok.kind) {
 		case lex::kind::LPAREN =>
 			const pos = advance(p)?.pos;
-			const args = arguments(p)?;
+			const (args, spread) = arguments(p)?;
 			const callee = alloc(result)?;
 			result = ast::expr {
 				pos = pos,
 				repr = ast::call {
 					callee = callee,
 					args = args,
+					spread = spread,
 				},
 			};
 		case lex::kind::LBRACKET =>
@@ -609,18 +678,26 @@ fn subscript(
 	};
 };
 
-// Argumenty včetně koncové ")". Za posledním smí být čárka.
-fn arguments(p: *parser) ([]*ast::expr | lex::error | nomem) = {
+// Argumenty včetně koncové ")". Za posledním smí být čárka, ale ne za
+// "x...". Druhá část výsledku říká, zda tam "..." je.
+fn arguments(
+	p: *parser,
+) (([]*ast::expr, bool) | lex::error | nomem) = {
 	let args: []*ast::expr = [];
+	let spread = false;
 	for (p.tok.kind != lex::kind::RPAREN) {
 		const arg = expr(p)?;
 		append(args, alloc(arg)?)?;
+		if (accept(p, lex::kind::ELLIPSIS)?) {
+			spread = true;
+			break;
+		};
 		if (!accept(p, lex::kind::COMMA)?) {
 			break;
 		};
 	};
 	want(p, lex::kind::RPAREN, "očekávána ')'")?;
-	return args;
+	return (args, spread);
 };
 
 // Řetězcový literál. Sousední literály se spojí v jeden.

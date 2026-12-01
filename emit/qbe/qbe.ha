@@ -193,6 +193,10 @@ fn emit_func(out: io::handle, f: *ir::func) (void | io::error) = {
 		emit_abi(out, f.params[i].class)?;
 		fmt::fprintf(out, " %t{}", f.params[i].temp.id)?;
 	};
+	if (f.variadic) {
+		const sep: str = if (len(f.params) > 0) ", " else "";
+		fmt::fprintf(out, "{}...", sep)?;
+	};
 	fmt::fprintfln(out, ") {}", "{")?;
 	for (let b .. f.blocks) {
 		fmt::fprintfln(out, "@{}", b.label)?;
@@ -300,14 +304,31 @@ fn emit_inst(out: io::handle, i: ir::inst) (void | io::error) = {
 		case void => void;
 		};
 		fmt::fprintf(out, "call ${}(", c.symbol)?;
-		for (let i = 0z; i < len(c.args); i += 1) {
-			const sep: str = if (i > 0) ", " else "";
+		emit_args(out, c)?;
+		fmt::fprintln(out, ")")?;
+	};
+};
+
+// Argumenty volání. U funkce s "..." jako v C stojí "..." za pevnými, i když
+// už žádný další nenásleduje.
+fn emit_args(out: io::handle, c: ir::call) (void | io::error) = {
+	let sep: str = "";
+	for (let i = 0z; i <= len(c.args); i += 1) {
+		match (c.fixed) {
+		case let n: size =>
+			if (i == n) {
+				fmt::fprintf(out, "{}...", sep)?;
+				sep = ", ";
+			};
+		case void => void;
+		};
+		if (i < len(c.args)) {
 			fmt::fprint(out, sep)?;
 			emit_abi(out, c.args[i].class)?;
 			fmt::fprint(out, " ")?;
 			emit_value(out, c.args[i].value)?;
+			sep = ", ";
 		};
-		fmt::fprintln(out, ")")?;
 	};
 };
 

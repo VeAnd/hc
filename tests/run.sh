@@ -165,6 +165,8 @@ run values 42
 run abi 42
 run strings 42
 run names 42
+run variadic 42
+run opaque 42
 modules modules 42
 modules wildcard 42
 built build-modules 42 tests/modules.hc tests/wrap.c
@@ -189,6 +191,7 @@ reject stringerrors
 reject reserved
 reject hidden
 reject nomodule
+reject variadicerr
 
 if [ "$failed" -ne 0 ]; then
 	echo "neprošlo: $failed"

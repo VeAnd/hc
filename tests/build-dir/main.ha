@@ -2,7 +2,7 @@
 // sestaví je. Chybná kontrola vrátí své číslo, jinak je výsledek 42.
 use shapes::square;
 
-fn exit(status: int) void; // z knihovny C
+@symbol("exit") fn exit(status: int) void; // z knihovny C
 
 export fn main() void = {
 	exit(check());
