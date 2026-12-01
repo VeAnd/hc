@@ -29,25 +29,39 @@ export type context = struct {
 	globals: []global, // globální proměnné s počáteční hodnotou
 	scope: []*variable, // viditelné lokální proměnné, vnitřní na konci
 	loop: nullable *loop_state, // nejvnitřnější smyčka, v níž jsme
+	ns: ast::ident, // jméno překládaného modulu, u kořenového prázdné
+	modules: []*module, // zkontrolované moduly, na které lze odkázat
+	sub: nullable *ast::subunit, // soubor, jehož jména se právě hledají
 };
 
-// Zkontroluje jeden modul, tj. všechny jeho subunits dohromady.
+// Zkontroluje jeden modul, tj. všechny jeho subunits dohromady. Moduly, na
+// které vedou jeho "use", musí být předem zkontrolované funkcí dependency.
 export fn unit(ctx: *context, subunits: []ast::subunit) (void | nomem) = {
+	declarations(ctx, subunits)?;
+	// 3. průchod: těla funkcí, všechny signatury už jsou známé
+	for (let obj .. ctx.objects) {
+		match (obj.decl.decl) {
+		case let f: ast::decl_func =>
+			ctx.sub = obj.sub;
+			check_func(ctx, obj, f)?;
+		case => void;
+		};
+	};
+};
+
+// Vše kromě těl funkcí.
+fn declarations(
+	ctx: *context,
+	subunits: []ast::subunit,
+) (void | nomem) = {
 	// 1. průchod: zaregistrovat jména, nic nevyhodnocovat
 	for (let sub &.. subunits) {
+		check_imports(ctx, sub)?;
 		collect(ctx, sub)?;
 	};
 	// 2. průchod: signatury, typy a konstanty podle závislostí
 	for (let obj .. ctx.objects) {
 		resolve(ctx, obj)?;
-	};
-	// 3. průchod: těla funkcí, všechny signatury už jsou známé
-	for (let obj .. ctx.objects) {
-		match (obj.decl.decl) {
-		case let f: ast::decl_func =>
-			check_func(ctx, obj, f)?;
-		case => void;
-		};
 	};
 };
 
@@ -55,7 +69,7 @@ fn collect(ctx: *context, sub: *ast::subunit) (void | nomem) = {
 	for (let d &.. sub.decls) {
 		const id = decl_ident(d);
 		const name = strings::join("::", id...)?;
-		match (lookup(ctx, name)) {
+		match (lookup(ctx.objects, name)) {
 		case null =>
 			// Alias vzniká hned, aby na něj šel udělat ukazatel
 			// dřív, než známe jeho obsah.
@@ -82,8 +96,9 @@ fn collect(ctx: *context, sub: *ast::subunit) (void | nomem) = {
 };
 
 // Jméno ve výstupu. Části jména s "::" spojí tečka stejně jako v harec,
-// "a::b" je tedy symbol "a.b". Identifikátor tečku obsahovat nemůže, takže
-// se dvě různá jména nesrazí.
+// "a::b" je tedy symbol "a.b". Jméno bez "::" dostane před sebe jméno
+// překládaného modulu, "f" v modulu "m" je "m.f". Identifikátor tečku
+// obsahovat nemůže.
 //
 // Přeložený kód sám volá memcmp() a memmove() z knihovny C. Vlastní
 // definice stejného jména proto dostane jiný symbol, aby je nenahradila;
@@ -97,6 +112,13 @@ fn symbol_of(
 	const id = decl_ident(d);
 	if (len(id) > 1) {
 		return strings::join(".", id...);
+	};
+	if (len(ctx.ns) > 0) {
+		let parts: []str = [];
+		defer free(parts);
+		append(parts, ctx.ns...)?;
+		append(parts, name)?;
+		return strings::join(".", parts...);
 	};
 	if ((name != "memcmp" && name != "memmove") || !is_definition(d)) {
 		return name;
@@ -133,8 +155,8 @@ fn decl_ident(d: *ast::decl) ast::ident = {
 	};
 };
 
-fn lookup(ctx: *context, name: str) nullable *object = {
-	for (let obj .. ctx.objects) {
+fn lookup(objects: []*object, name: str) nullable *object = {
+	for (let obj .. objects) {
 		if (obj.name == name) {
 			return obj;
 		};
@@ -152,6 +174,10 @@ fn resolve(ctx: *context, obj: *object) (void | nomem) = {
 	};
 	obj.status = status::RESOLVING;
 	defer obj.status = status::DONE;
+	// jména v deklaraci se hledají přes "use" jejího souboru
+	const sub = ctx.sub;
+	ctx.sub = obj.sub;
+	defer ctx.sub = sub;
 
 	match (obj.decl.decl) {
 	case let c: ast::decl_const =>
@@ -164,6 +190,9 @@ fn resolve(ctx: *context, obj: *object) (void | nomem) = {
 	case let f: ast::decl_func =>
 		// jen signatura, tělo až ve 3. průchodu
 		obj._type = walk_type(ctx, f.prototype, false)?;
+	};
+	if (obj.decl.exported) {
+		check_exported_decl(ctx, obj.decl)?;
 	};
 };
 
@@ -263,7 +292,6 @@ fn walk_expr(ctx: *context, e: *ast::expr) (void | nomem) = {
 	};
 };
 
-// TODO: nejdřív přeložit jméno přes importy daného subunitu.
 fn use_name(
 	ctx: *context,
 	id: ast::ident,
@@ -271,9 +299,7 @@ fn use_name(
 	want_type: bool,
 	indirect: bool,
 ) (*typesys::_type | nomem) = {
-	const name = strings::join("::", id...)?;
-	defer free(name);
-	match (lookup(ctx, name)) {
+	match (find_object(ctx, id)?) {
 	case let obj: *object =>
 		const is_type = obj.decl.decl is ast::decl_type;
 		if (is_type != want_type) {

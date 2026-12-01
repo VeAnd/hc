@@ -25,7 +25,7 @@ export type pos = struct {
 
 export type diag = struct {
 	at: pos,
-	msg: str, // zatím jen statické řetězce
+	msg: str, // statický, nebo vytvořený pro tuto zprávu
 };
 
 // Načte celý soubor a vrátí jeho index v tabulce.

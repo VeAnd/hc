@@ -230,15 +230,6 @@ fn kind_of(t: *typesys::_type) ast::builtin = {
 	};
 };
 
-fn find_object(
-	ctx: *context,
-	id: ast::ident,
-) (nullable *object | nomem) = {
-	const name = strings::join("::", id...)?;
-	defer free(name);
-	return lookup(ctx, name);
-};
-
 // Lokální proměnná, jinak globální. Lokální jméno globální zastíní.
 fn find_variable(
 	ctx: *context,

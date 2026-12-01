@@ -66,9 +66,37 @@ program() {
 	fi
 }
 
+# modules jméno kód: program z modulů v tests/use-path. Každý modul se přeloží
+# zvlášť s "-N" a všechny se spojí s hlavním programem.
+modules() {
+	mods="$tmp/$1.util.s $tmp/$1.vec.s"
+	if ! ./hc -N geom::util tests/use-path/geom/util/util.ha >"$tmp/$1.util.ssa" ||
+			! HAREPATH=tests/use-path ./hc -N geom::vec \
+				tests/use-path/geom/vec/vec.ha \
+				tests/use-path/geom/vec/platform+linux.ha \
+				>"$tmp/$1.vec.ssa" ||
+			! HAREPATH=tests/use-path ./hc "tests/$1.hc" >"$tmp/$1.ssa"; then
+		fail "$1" "selhal hc"
+	elif ! "$QBE" -o "$tmp/$1.util.s" "$tmp/$1.util.ssa" ||
+			! "$QBE" -o "$tmp/$1.vec.s" "$tmp/$1.vec.ssa" ||
+			! "$QBE" -o "$tmp/$1.s" "$tmp/$1.ssa"; then
+		fail "$1" "selhalo qbe"
+	elif ! "$CC" -o "$tmp/$1" tests/wrap.c "$tmp/$1.s" $mods; then
+		fail "$1" "selhalo cc"
+	else
+		"$tmp/$1"
+		status=$?
+		if [ "$status" -eq "$2" ]; then
+			ok "$1"
+		else
+			fail "$1" "návratový kód $status, očekáván $2"
+		fi
+	fi
+}
+
 # reject jméno: hc musí ohlásit chyby a skončit s kódem 1
 reject() {
-	./hc "tests/$1.hc" >/dev/null 2>&1
+	HAREPATH=tests/use-path ./hc "tests/$1.hc" >/dev/null 2>&1
 	status=$?
 	if [ "$status" -eq 1 ]; then
 		ok "$1"
@@ -102,6 +130,8 @@ run values 42
 run abi 42
 run strings 42
 run names 42
+modules modules 42
+modules wildcard 42
 run clib 42
 program exitcode 0
 
@@ -119,6 +149,8 @@ reject indices
 reject slicing
 reject stringerrors
 reject reserved
+reject hidden
+reject nomodule
 
 if [ "$failed" -ne 0 ]; then
 	echo "neprošlo: $failed"

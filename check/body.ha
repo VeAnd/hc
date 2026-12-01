@@ -575,9 +575,7 @@ fn check_call(
 		report(ctx, pos, "proměnnou nelze volat")?;
 		return;
 	};
-	const name = strings::join("::", id...)?;
-	defer free(name);
-	const obj = match (lookup(ctx, name)) {
+	const obj = match (find_object(ctx, id)?) {
 	case let obj: *object =>
 		yield obj;
 	case null =>

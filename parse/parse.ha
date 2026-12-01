@@ -69,26 +69,65 @@ fn ident(p: *parser) (ast::ident | lex::error | nomem) = {
 	return parts;
 };
 
-// "use a::b;" nebo "use c = a::b;"
-// TODO: "use a::{x, y};" a "use a::*;"
+// "use a::b;", "use c = a::b;", "use a::b::{x, y};" nebo "use a::b::*;"
 fn use_decl(p: *parser) (ast::import | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	want(p, lex::kind::USE, "očekáváno 'use'")?;
-	let path = ident(p)?;
+	let path: ast::ident = [];
 	let bindings: (void | ast::import_alias | ast::import_members
 		| ast::import_wildcard) = void;
+	const first = want(p, lex::kind::IDENT, "očekáván identifikátor")?;
 	if (accept(p, lex::kind::EQUAL)?) {
-		if (len(path) != 1) {
-			return fail(p, "alias musí být jednoduché jméno");
-		};
-		if (is_reserved(path[0])) {
+		if (is_reserved(first.text)) {
 			return fail(p, RESERVED);
 		};
-		bindings = path[0]: ast::import_alias;
+		bindings = first.text: ast::import_alias;
 		path = ident(p)?;
+	} else {
+		append(path, first.text)?;
+		for (accept(p, lex::kind::DOUBLE_COLON)?) {
+			if (accept(p, lex::kind::STAR)?) {
+				bindings = void: ast::import_wildcard;
+				break;
+			};
+			if (accept(p, lex::kind::LBRACE)?) {
+				bindings = import_members(p)?;
+				break;
+			};
+			const part = want(p, lex::kind::IDENT,
+				"očekáván identifikátor, '{' nebo '*'")?;
+			append(path, part.text)?;
+		};
 	};
 	want(p, lex::kind::SEMICOLON, "očekáván středník")?;
 	return ast::import { pos = pos, ident = path, bindings = bindings };
+};
+
+// Jména ve složených závorkách včetně "}", poslední smí končit čárkou.
+fn import_members(p: *parser) (ast::import_members | lex::error | nomem) = {
+	let members: []str = [];
+	for (true) {
+		const name = simple_name(p, "očekáváno jméno")?;
+		append(members, name.text)?;
+		const more = accept(p, lex::kind::COMMA)?;
+		if (accept(p, lex::kind::RBRACE)?) {
+			break;
+		};
+		if (!more) {
+			return fail(p, "očekáváno ',' nebo '}'");
+		};
+	};
+	return members: ast::import_members;
+};
+
+// Jméno modulu zadané mimo zdrojový soubor, např. "geom::vec".
+export fn module_name(s: str) (ast::ident | lex::error | nomem) = {
+	let p = init(strings::toutf8(s), 0)?;
+	const id = ident(&p)?;
+	if (p.tok.kind != lex::kind::EOF) {
+		return fail(&p, "očekáváno jméno modulu");
+	};
+	return id;
 };
 
 // Jeden příkaz může deklarovat více jmen: "def a = 1, b = 2;"

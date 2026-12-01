@@ -7,13 +7,29 @@ use io;
 use ir;
 use lex;
 use lower;
+use module;
 use os;
 use parse;
 use source;
+use strings;
 
 export fn main() void = {
-	if (len(os::args) < 2) {
-		fmt::fatalf("použití: {} soubor.ha ...", os::args[0]);
+	let args = os::args[1..];
+	// "-N modul" udává jméno překládaného modulu, bez něj jde o kořenový
+	let ns: ast::ident = [];
+	if (len(args) >= 2 && args[0] == "-N") {
+		ns = match (parse::module_name(args[1])) {
+		case let id: ast::ident =>
+			yield id;
+		case lex::error =>
+			fmt::fatalf("neplatné jméno modulu: {}", args[1]);
+		case nomem =>
+			fmt::fatal("nedostatek paměti");
+		};
+		args = args[2..];
+	};
+	if (len(args) == 0) {
+		fmt::fatalf("použití: {} [-N modul] soubor.ha ...", os::args[0]);
 	};
 
 	let files = source::table { ... };
@@ -22,7 +38,7 @@ export fn main() void = {
 	let subunits: []ast::subunit = [];
 	defer free(subunits);
 
-	for (let path .. os::args[1..]) {
+	for (let path .. args) {
 		const id = match (source::load(&files, path)) {
 		case let id: source::file_id =>
 			yield id;
@@ -44,7 +60,30 @@ export fn main() void = {
 		};
 	};
 
+	let loader = module::loader {
+		files = &files,
+		roots = module::search_path()!,
+		tags = module::default_tags()!,
+		deps = [],
+		// překládaný modul se nesmí objevit mezi svými závislostmi
+		loading = if (len(ns) > 0)
+			alloc([strings::join("::", ns...)!])!
+			else [],
+	};
+	match (module::load_imports(&loader, subunits)) {
+	case void => void;
+	case let err: module::error =>
+		source::print(os::stderr, &files, err: source::diag)!;
+		os::exit(1);
+	case nomem =>
+		fmt::fatal("nedostatek paměti");
+	};
+
 	let ctx = check::context { ... };
+	for (let dep .. loader.deps) {
+		check::dependency(&ctx, dep.ident, dep.subunits)!;
+	};
+	ctx.ns = ns;
 	check::unit(&ctx, subunits)!;
 
 	for (let d .. ctx.diags) {

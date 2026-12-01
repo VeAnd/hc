@@ -1,10 +1,10 @@
 // Předávání struktur mezi hc a C v obou směrech, protistrana je abi.c.
 // Chybná kontrola vrátí své číslo, jinak je výsledek 42.
-type point = struct { x: int, y: int };
-type triple = struct { a: int, b: int, c: int };
-type mixed = struct { tag: u8, big: i64 };
-type large = struct { v: [4]i64 };
-type pixel = struct { c: [3]u8 };
+export type point = struct { x: int, y: int };
+export type triple = struct { a: int, b: int, c: int };
+export type mixed = struct { tag: u8, big: i64 };
+export type large = struct { v: [4]i64 };
+export type pixel = struct { c: [3]u8 };
 
 fn c_point(p: point) int;
 fn c_triple(t: triple, k: int) triple;

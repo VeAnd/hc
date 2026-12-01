@@ -188,8 +188,8 @@ fn check_func(
 		return;
 	};
 	const result = signature.result;
-	// TODO: pravidlo platí jen v kořenovém modulu
-	if (obj.name == "main") {
+	// pravidlo platí jen v kořenovém modulu
+	if (len(ctx.ns) == 0 && obj.name == "main") {
 		if (!obj.decl.exported || len(signature.params) != 0
 				|| !fits(void, result)) {
 			report(ctx, obj.decl.pos,
@@ -808,9 +808,7 @@ fn infer_call(
 	if (find_local(ctx, id) != null) {
 		return;
 	};
-	const name = strings::join("::", id...)?;
-	defer free(name);
-	match (lookup(ctx, name)) {
+	match (find_object(ctx, id)?) {
 	case let obj: *object =>
 		match (obj._type.repr) {
 		case let ft: typesys::func_type =>
