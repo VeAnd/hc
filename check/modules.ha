@@ -17,17 +17,23 @@ export fn dependency(
 	ident: ast::ident,
 	subunits: []ast::subunit,
 ) (void | nomem) = {
-	const ns = ctx.ns;
-	const nglobals = len(ctx.globals);
 	ctx.ns = ident;
 	declarations(ctx, subunits)?;
+	publish(ctx)?;
+};
+
+// Zařadí právě zkontrolovaný modul mezi ty, na které lze odkázat, a připraví
+// kontext na další. Typovaný strom a globální proměnné se zahodí, takže si je
+// volající musí vyzvednout předtím.
+export fn publish(ctx: *context) (void | nomem) = {
 	append(ctx.modules, alloc(module {
-		ident = ident,
+		ident = ctx.ns,
 		objects = ctx.objects,
 	})?)?;
 	ctx.objects = [];
-	delete(ctx.globals[nglobals..]);
-	ctx.ns = ns;
+	ctx.funcs = [];
+	ctx.globals = [];
+	ctx.ns = [];
 };
 
 fn find_module(ctx: *context, id: ast::ident) nullable *module = {

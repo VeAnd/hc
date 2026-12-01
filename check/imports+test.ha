@@ -139,3 +139,18 @@ fn called(src: str) str = {
 		"def N: size = 2; type t = int; export type u = [N]int; export fn f() void = { let x: t = 1; }; fn g(x: t) void = void;")
 		== 0);
 };
+
+@test fn published_modules() void = {
+	// tak postupuje "hc build": každý modul se zkontroluje celý
+	let ctx = context { ns = ["lib"], ... };
+	run(&ctx, "export let n: int = 1; export fn f() int = n;");
+	assert(len(ctx.diags) == 0);
+	assert(len(ctx.funcs) == 1 && len(ctx.globals) == 1);
+	publish(&ctx)!;
+	assert(len(ctx.ns) == 0);
+	assert(len(ctx.funcs) == 0 && len(ctx.globals) == 0);
+	run(&ctx, "use lib; export fn f() int = lib::f() + lib::n;");
+	assert(len(ctx.diags) == 0);
+	assert(len(ctx.funcs) == 1 && len(ctx.globals) == 0);
+	assert(ctx.funcs[0].symbol == "f");
+};

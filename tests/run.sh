@@ -8,6 +8,8 @@ QBE=${QBE:-qbe}
 CC=${CC:-cc}
 
 hare build -o hc . || exit 1
+hc=$PWD/hc
+export QBE CC
 
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
@@ -94,6 +96,39 @@ modules() {
 	fi
 }
 
+# built jméno kód argumenty...: program sestaví "hc build"
+built() {
+	name=$1
+	code=$2
+	shift 2
+	if ! HAREPATH=tests/use-path ./hc build -o "$tmp/$name" "$@"; then
+		fail "$name" "selhal hc build"
+	else
+		"$tmp/$name"
+		status=$?
+		if [ "$status" -eq "$code" ]; then
+			ok "$name"
+		else
+			fail "$name" "návratový kód $status, očekáván $code"
+		fi
+	fi
+}
+
+# directory jméno kód: totéž pro program, který tvoří adresář tests/jméno
+directory() {
+	if ! (cd "tests/$1" && "$hc" build -o "$tmp/$1"); then
+		fail "$1" "selhal hc build"
+	else
+		"$tmp/$1"
+		status=$?
+		if [ "$status" -eq "$2" ]; then
+			ok "$1"
+		else
+			fail "$1" "návratový kód $status, očekáván $2"
+		fi
+	fi
+}
+
 # reject jméno: hc musí ohlásit chyby a skončit s kódem 1
 reject() {
 	HAREPATH=tests/use-path ./hc "tests/$1.hc" >/dev/null 2>&1
@@ -132,6 +167,9 @@ run strings 42
 run names 42
 modules modules 42
 modules wildcard 42
+built build-modules 42 tests/modules.hc tests/wrap.c
+built build-c 42 tests/names.hc tests/names.c tests/wrap.c
+directory build-dir 42
 run clib 42
 program exitcode 0
 

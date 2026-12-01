@@ -62,38 +62,50 @@ export fn find(
 		const dir = if (root == ".") strings::dup(relative)?
 			else fmt::asprintf("{}/{}", root, relative)?;
 		defer free(dir);
-		match (os::stat(dir)) {
-		case let st: fs::filestat =>
-			if (!fs::isdir(st.mode) && !fs::islink(st.mode)) {
-				continue;
-			};
-		case fs::error =>
-			continue;
+		match (sources(dir, tags)) {
+		case not_found => void;
+		case let result: ([]str | conflict | fs::error | nomem) =>
+			return result;
 		};
-
-		let found: []candidate = [];
-		defer free(found);
-		scan(dir, tags, 0, &found)?;
-		if (len(found) == 0) {
-			const readme = fmt::asprintf("{}/README", dir)?;
-			defer free(readme);
-			if (!os::exists(readme)) {
-				continue;
-			};
-		};
-		let paths: []str = [];
-		for (let c .. found) {
-			match (c.other) {
-			case let other: str =>
-				return conflict { first = c.path, second = other };
-			case void => void;
-			};
-			append(paths, c.path)?;
-		};
-		sort::sort(paths, size(str), &cmp::strs)?;
-		return paths;
 	};
 	return not_found;
+};
+
+// Vrátí seřazené zdrojové soubory modulu v daném adresáři.
+export fn sources(
+	dir: str,
+	tags: []str,
+) ([]str | not_found | conflict | fs::error | nomem) = {
+	match (os::stat(dir)) {
+	case let st: fs::filestat =>
+		if (!fs::isdir(st.mode) && !fs::islink(st.mode)) {
+			return not_found;
+		};
+	case fs::error =>
+		return not_found;
+	};
+
+	let found: []candidate = [];
+	defer free(found);
+	scan(dir, tags, 0, &found)?;
+	if (len(found) == 0) {
+		const readme = fmt::asprintf("{}/README", dir)?;
+		defer free(readme);
+		if (!os::exists(readme)) {
+			return not_found;
+		};
+	};
+	let paths: []str = [];
+	for (let c .. found) {
+		match (c.other) {
+		case let other: str =>
+			return conflict { first = c.path, second = other };
+		case void => void;
+		};
+		append(paths, c.path)?;
+	};
+	sort::sort(paths, size(str), &cmp::strs)?;
+	return paths;
 };
 
 // Projde adresář modulu. Vstupuje jen do adresářů se značkami ("+linux"),
