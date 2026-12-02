@@ -28,10 +28,11 @@ type builder = struct {
 	labels: uint, // počet vytvořených jmen bloků
 	temps: uint, // počet použitých dočasných hodnot
 	slots: []slot,
-	break_label: str, // cíle skoků v nejvnitřnější smyčce
-	continue_label: str,
+	loops: []loop_target, // rozpracované smyčky, vnitřní na konci
+	scopes: []scope, // rozpracované bloky, vnitřní na konci
 	yield_label: str, // cíl "yield" v nejvnitřnějším bloku
 	yield_slot: (ir::temp | void), // kam se ukládá jeho hodnota
+	yield_scopes: size, // počet rozsahů mimo nejvnitřnější blok s "yield"
 	is_main: bool, // překládáme funkci "main"
 };
 
@@ -78,10 +79,11 @@ export fn program(
 			labels = 0,
 			temps = 0,
 			slots = [],
-			break_label = "",
-			continue_label = "",
+			loops = [],
+			scopes = [],
 			yield_label = "",
 			yield_slot = void,
+			yield_scopes = 0,
 			is_main = is_main,
 		};
 		const params = lower_params(&bld, f.params)?;
@@ -172,11 +174,18 @@ fn lower_expr(
 	case let l: check::for_loop =>
 		lower_for(bld, l)?;
 		yield void;
-	case check::break_stmt =>
-		close_block(bld, ir::jmp { target = bld.break_label })?;
+	case let b: check::break_stmt =>
+		const target = bld.loops[len(bld.loops) - 1 - b.depth];
+		run_defers(bld, target.scopes)?;
+		close_block(bld, ir::jmp { target = target.break_label })?;
 		yield void;
-	case check::continue_stmt =>
-		close_block(bld, ir::jmp { target = bld.continue_label })?;
+	case let c: check::continue_stmt =>
+		const target = bld.loops[len(bld.loops) - 1 - c.depth];
+		run_defers(bld, target.scopes)?;
+		close_block(bld, ir::jmp { target = target.continue_label })?;
+		yield void;
+	case let d: check::defer_expr =>
+		append(bld.scopes[len(bld.scopes) - 1].items, d.value)?;
 		yield void;
 	case let a: check::access =>
 		yield lower_access(bld, a)?;
@@ -1060,6 +1069,7 @@ fn lower_return(
 	case null =>
 		yield void;
 	};
+	run_defers(bld, 0)?;
 	close_return(bld, value)?;
 };
 
@@ -1198,24 +1208,21 @@ fn lower_block(
 	b: check::block,
 ) (u64 | ir::temp | void | error | nomem) = {
 	if (!b.has_yield) {
-		for (let item .. b.exprs) {
-			lower_expr(bld, item)?;
-		};
+		lower_scope(bld, b.exprs)?;
 		return;
 	};
 	const end_label = new_label(bld)?;
 	const slot = result_slot(bld, e.result)?;
 	const outer_label = bld.yield_label;
 	const outer_slot = bld.yield_slot;
+	const outer_scopes = bld.yield_scopes;
 	bld.yield_label = end_label;
 	bld.yield_slot = slot;
-	let reaches_end = true;
-	for (let item .. b.exprs) {
-		lower_expr(bld, item)?;
-		reaches_end = !item.terminates;
-	};
+	bld.yield_scopes = len(bld.scopes);
+	const reaches_end = lower_scope(bld, b.exprs)?;
 	bld.yield_label = outer_label;
 	bld.yield_slot = outer_slot;
+	bld.yield_scopes = outer_scopes;
 	if (reaches_end) {
 		close_block(bld, ir::jmp { target = end_label })?;
 	};
@@ -1238,7 +1245,62 @@ fn lower_yield(
 		};
 	case null => void;
 	};
+	run_defers(bld, bld.yield_scopes)?;
 	close_block(bld, ir::jmp { target = bld.yield_label })?;
+};
+
+// Odložené výrazy jednoho bloku; patří jim rozsah, dokud blok neskončí.
+type scope = struct {
+	items: []*check::expr,
+};
+
+// Cíle skoků jedné smyčky a počet rozsahů, které platily před jejím tělem.
+type loop_target = struct {
+	break_label: str,
+	continue_label: str,
+	scopes: size,
+};
+
+// Přeloží příkazy bloku. Vrací, zda se řízení dostane za poslední z nich;
+// jen v tom případě se na konci provedou odložené výrazy bloku (ostatní
+// východy je provedly samy).
+fn lower_scope(
+	bld: *builder,
+	items: []*check::expr,
+) (bool | error | nomem) = {
+	append(bld.scopes, scope { items = [] })?;
+	const depth = len(bld.scopes) - 1;
+	let reaches_end = true;
+	for (let item .. items) {
+		lower_expr(bld, item)?;
+		reaches_end = !item.terminates;
+	};
+	if (reaches_end) {
+		run_defers(bld, depth)?;
+	};
+	free(bld.scopes[depth].items);
+	delete(bld.scopes[depth]);
+	return reaches_end;
+};
+
+// Provede odložené výrazy rozsahů od indexu from výše, nejvnitřnější první
+// a v každém z nich od posledního odloženého. Rozsahy zůstávají; skok pak
+// opustí všechny, které se právě provedly.
+fn run_defers(bld: *builder, from: size) (void | error | nomem) = {
+	const saved = bld.scopes;
+	// odložený výraz nemůže skočit ven, vlastní bloky si založí rozsahy
+	bld.scopes = [];
+	let i = len(saved);
+	for (i > from) {
+		i -= 1;
+		let j = len(saved[i].items);
+		for (j > 0) {
+			j -= 1;
+			lower_expr(bld, saved[i].items[j])?;
+		};
+	};
+	free(bld.scopes);
+	bld.scopes = saved;
 };
 
 // Porovnání hodnoty s každou možností po řadě. Případ "case =>" přijde na
@@ -1348,13 +1410,13 @@ fn lower_for(
 		})?;
 	};
 
-	const outer_break = bld.break_label;
-	const outer_continue = bld.continue_label;
-	bld.break_label = end_label;
-	bld.continue_label = next_label;
+	append(bld.loops, loop_target {
+		break_label = end_label,
+		continue_label = next_label,
+		scopes = len(bld.scopes),
+	})?;
 	lower_branch(bld, body_label, l.body, next_label)?;
-	bld.break_label = outer_break;
-	bld.continue_label = outer_continue;
+	delete(bld.loops[len(bld.loops) - 1]);
 
 	match (l.after) {
 	case let e: *check::expr =>

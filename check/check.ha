@@ -32,6 +32,7 @@ export type context = struct {
 	globals: []global, // globální proměnné s počáteční hodnotou
 	scope: []*variable, // viditelné lokální proměnné, vnitřní na konci
 	loop: nullable *loop_state, // nejvnitřnější smyčka, v níž jsme
+	in_defer: bool, // kontrolujeme odložený výraz
 	yields: nullable *yield_state, // nejvnitřnější blok nebo případ
 	ret: nullable *typesys::_type, // výsledek právě kontrolované funkce
 	ns: ast::ident, // jméno překládaného modulu, u kořenového prázdné

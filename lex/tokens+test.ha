@@ -198,3 +198,9 @@ use strings;
 		assert(next(&l)!.kind == want);
 	};
 };
+
+@test fn defer_token() void = {
+	let l = init(strings::toutf8("defer deferred"), 0);
+	assert(next(&l)!.kind == kind::DEFER);
+	assert(next(&l)!.kind == kind::IDENT);
+};

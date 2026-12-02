@@ -992,6 +992,7 @@ fn conditional(p: *parser) (ast::expr | lex::error | nomem) = {
 fn loop_expr(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	want(p, lex::kind::FOR, "očekáváno 'for'")?;
+	const label = optional_label(p)?;
 	want(p, lex::kind::LPAREN, "očekávána '('")?;
 	let init: nullable *ast::expr = null;
 	if (p.tok.kind == lex::kind::LET || p.tok.kind == lex::kind::CONST) {
@@ -1008,6 +1009,7 @@ fn loop_expr(p: *parser) (ast::expr | lex::error | nomem) = {
 	return ast::expr {
 		pos = pos,
 		repr = ast::for_loop {
+			label = label,
 			init = init,
 			cond = cond,
 			after = after,
@@ -1061,6 +1063,15 @@ fn branch(p: *parser) (ast::expr | lex::error | nomem) = {
 	return statement(p);
 };
 
+// ":jméno" nebo nic; prázdný řetězec značí chybějící návěští.
+fn optional_label(p: *parser) (str | lex::error | nomem) = {
+	if (!accept(p, lex::kind::COLON)?) {
+		return "";
+	};
+	const name = want(p, lex::kind::IDENT, "očekáváno jméno návěští")?;
+	return strings::dup(name.text)?;
+};
+
 fn statement(p: *parser) (ast::expr | lex::error | nomem) = {
 	switch (p.tok.kind) {
 	case lex::kind::LET, lex::kind::CONST =>
@@ -1069,10 +1080,25 @@ fn statement(p: *parser) (ast::expr | lex::error | nomem) = {
 		return return_stmt(p);
 	case lex::kind::BREAK =>
 		const pos = advance(p)?.pos;
-		return ast::expr { pos = pos, repr = ast::break_stmt };
+		const label = optional_label(p)?;
+		return ast::expr {
+			pos = pos,
+			repr = ast::break_stmt { label = label },
+		};
 	case lex::kind::CONTINUE =>
 		const pos = advance(p)?.pos;
-		return ast::expr { pos = pos, repr = ast::continue_stmt };
+		const label = optional_label(p)?;
+		return ast::expr {
+			pos = pos,
+			repr = ast::continue_stmt { label = label },
+		};
+	case lex::kind::DEFER =>
+		const pos = advance(p)?.pos;
+		const value = alloc(branch(p)?)?;
+		return ast::expr {
+			pos = pos,
+			repr = ast::defer_expr { value = value },
+		};
 	case lex::kind::YIELD =>
 		const pos = advance(p)?.pos;
 		let value: nullable *ast::expr = null;

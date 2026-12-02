@@ -175,15 +175,27 @@ export type for_loop = struct {
 	body: *expr,
 };
 
-export type break_stmt = void;
-export type continue_stmt = void;
+// Skok ven ze smyčky; depth je počet smyček, které se přeskočí (0 je
+// nejvnitřnější).
+export type break_stmt = struct {
+	depth: size,
+};
+
+export type continue_stmt = struct {
+	depth: size,
+};
+
+// Výraz, který se provede při opuštění bloku, ve kterém stojí.
+export type defer_expr = struct {
+	value: *expr,
+};
 
 export type expr = struct {
 	pos: source::pos,
 	result: *typesys::_type,
 	terminates: bool, // řízení se za tento výraz nedostane
 	value: (u64 | bool | void | binary | block | return_expr | binding
-		| yield_expr | switch_expr
+		| yield_expr | switch_expr | defer_expr
 		| assign | access | call | if_expr | for_loop | break_stmt
 		| continue_stmt | unary | address | deref | indirect_assign
 		| cast | field_address | struct_literal | element_address

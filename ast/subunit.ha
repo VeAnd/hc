@@ -244,6 +244,7 @@ export type if_expr = struct {
 };
 
 export type for_loop = struct {
+	label: str, // "for :návěští (...)", jinak prázdné
 	init: nullable *expr, // vazba před první iterací
 	cond: *expr,
 	after: nullable *expr, // krok na konci každé iterace
@@ -267,8 +268,19 @@ export type yield_expr = struct {
 	value: nullable *expr,
 };
 
-export type break_stmt = void;
-export type continue_stmt = void;
+// "break" nebo "break :návěští"; bez návěští je label prázdné
+export type break_stmt = struct {
+	label: str,
+};
+
+export type continue_stmt = struct {
+	label: str,
+};
+
+// "defer výraz": provede se při opuštění nejbližšího bloku
+export type defer_expr = struct {
+	value: *expr,
+};
 
 export type expr = struct {
 	pos: source::pos, // u operátoru jeho pozice
@@ -276,6 +288,7 @@ export type expr = struct {
 		| typed_literal | rune_literal
 		| block | return_expr | binding | assign | call | if_expr
 		| for_loop | break_stmt | continue_stmt | switch_expr | yield_expr
+		| defer_expr
 		| unary | cast | member
 		| struct_literal | array_literal | indexing | len_expr
 		| slicing),

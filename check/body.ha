@@ -8,6 +8,8 @@ use typesys;
 // Co o smyčce zjistíme při kontrole jejího těla.
 export type loop_state = struct {
 	has_break: bool,
+	label: str, // prázdné bez návěští
+	outer: nullable *loop_state,
 };
 
 // Blok nebo případ "switch", na který míří "yield". Hodnota se kontroluje
@@ -100,7 +102,13 @@ fn check_sequence(
 			report(ctx, item.pos, "nedosažitelný kód")?;
 			return;
 		};
-		match (check_stmt(ctx, item, result)?) {
+		const stmt = match (item.repr) {
+		case let d: ast::defer_expr =>
+			yield check_defer(ctx, item.pos, d, result)?;
+		case =>
+			yield check_stmt(ctx, item, result)?;
+		};
+		match (stmt) {
 		case let checked: *expr =>
 			terminates = checked.terminates;
 			append(exprs, checked)?;
@@ -186,10 +194,13 @@ fn check_stmt(
 		yield check_yield(ctx, e.pos, y)?;
 	case let l: ast::for_loop =>
 		yield check_for(ctx, e.pos, l, result)?;
-	case ast::break_stmt =>
-		yield check_loop_exit(ctx, e.pos, true)?;
-	case ast::continue_stmt =>
-		yield check_loop_exit(ctx, e.pos, false)?;
+	case let b: ast::break_stmt =>
+		yield check_loop_exit(ctx, e.pos, b.label, true)?;
+	case let c: ast::continue_stmt =>
+		yield check_loop_exit(ctx, e.pos, c.label, false)?;
+	case ast::defer_expr =>
+		report(ctx, e.pos, "'defer' smí stát jen přímo v bloku")?;
+		yield void;
 	case let c: ast::call =>
 		// výsledek volání se smí zahodit
 		yield check_call(ctx, e.pos, c)?;
@@ -418,6 +429,10 @@ fn check_return(
 	r: ast::return_expr,
 	result: *typesys::_type,
 ) (*expr | void | nomem) = {
+	if (ctx.in_defer) {
+		report(ctx, pos, "'return' nelze použít v 'defer'")?;
+		return;
+	};
 	let value: nullable *expr = null;
 	match (r.value) {
 	case let v: *ast::expr =>
@@ -686,7 +701,11 @@ fn check_for(
 	case null => void;
 	};
 
-	let state = loop_state { has_break = false };
+	let state = loop_state {
+		has_break = false,
+		label = l.label,
+		outer = outer,
+	};
 	ctx.loop = &state;
 	const body = check_stmt(ctx, l.body, result)?;
 	ctx.loop = outer;
@@ -731,12 +750,29 @@ fn check_for(
 fn check_loop_exit(
 	ctx: *context,
 	pos: source::pos,
+	label: str,
 	is_break: bool,
 ) (*expr | void | nomem) = {
-	const state = match (ctx.loop) {
+	// bez návěští míří skok na nejvnitřnější smyčku, jinak na tu s návěštím
+	let found: nullable *loop_state = ctx.loop;
+	let depth = 0z;
+	if (label != "") {
+		for (found != null) {
+			if ((found as *loop_state).label == label) {
+				break;
+			};
+			found = (found as *loop_state).outer;
+			depth += 1;
+		};
+	};
+	const state = match (found) {
 	case let s: *loop_state =>
 		yield s;
 	case null =>
+		if (label != "") {
+			report(ctx, pos, "žádná smyčka s tímto návěštím")?;
+			return;
+		};
 		const msg: str = if (is_break) "'break' mimo tělo smyčky"
 			else "'continue' mimo tělo smyčky";
 		report(ctx, pos, msg)?;
@@ -747,13 +783,45 @@ fn check_loop_exit(
 		pos = pos,
 		result = t,
 		terminates = true,
-		value = continue_stmt,
+		value = continue_stmt { depth = depth },
 	})?;
 	if (is_break) {
 		state.has_break = true;
-		result.value = break_stmt;
+		result.value = break_stmt { depth = depth };
 	};
 	return result;
+};
+
+// "defer výraz": kontroluje se jako samostatný příkaz, ze kterého nelze
+// skočit ven (return, break, continue a yield by obešly jeho rozsah).
+fn check_defer(
+	ctx: *context,
+	pos: source::pos,
+	d: ast::defer_expr,
+	result: *typesys::_type,
+) (*expr | void | nomem) = {
+	const outer_loop = ctx.loop;
+	const outer_yields = ctx.yields;
+	const outer_defer = ctx.in_defer;
+	ctx.loop = null;
+	ctx.yields = null;
+	ctx.in_defer = true;
+	const value = check_stmt(ctx, d.value, result)?;
+	ctx.loop = outer_loop;
+	ctx.yields = outer_yields;
+	ctx.in_defer = outer_defer;
+	const v = match (value) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = void_type(ctx)?,
+		terminates = false,
+		value = defer_expr { value = v },
+	})?;
 };
 
 fn check_access(

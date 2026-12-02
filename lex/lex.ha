@@ -316,6 +316,8 @@ fn keyword(word: str) kind = {
 		yield kind::USE;
 	case "yield" =>
 		yield kind::YIELD;
+	case "defer" =>
+		yield kind::DEFER;
 	case =>
 		yield kind::IDENT;
 	};
