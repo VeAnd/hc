@@ -23,7 +23,13 @@ export type kind = enum {
 	ATTR_SYMBOL, // @symbol
 	// interpunkce
 	AMPERSAND, // &
+	AMPERSAND_EQUAL, // &=
 	AND_AND, // &&
+	AND_AND_EQUAL, // &&=
+	CARET, // ^
+	CARET_CARET, // ^^
+	CARET_CARET_EQUAL, // ^^=
+	CARET_EQUAL, // ^=
 	COLON, // :
 	COMMA, // ,
 	DOT, // .
@@ -35,17 +41,24 @@ export type kind = enum {
 	EXCLAMATION, // !
 	GREATER, // >
 	GREATER_EQUAL, // >=
+	GREATER_GREATER, // >>
+	GREATER_GREATER_EQUAL, // >>=
 	LBRACE, // {
 	LBRACKET, // [
 	LESS, // <
 	LESS_EQUAL, // <=
+	LESS_LESS, // <<
+	LESS_LESS_EQUAL, // <<=
 	LPAREN, // (
 	MINUS, // -
 	MINUS_EQUAL, // -=
 	NOT_EQUAL, // !=
 	OR_OR, // ||
+	OR_OR_EQUAL, // ||=
 	PERCENT, // %
 	PERCENT_EQUAL, // %=
+	PIPE, // |
+	PIPE_EQUAL, // |=
 	PLUS, // +
 	PLUS_EQUAL, // +=
 	RBRACE, // }
@@ -56,9 +69,11 @@ export type kind = enum {
 	SLASH_EQUAL, // /=
 	STAR, // *
 	STAR_EQUAL, // *=
+	TILDE, // ~
 	// ostatní
 	IDENT,
-	NUMBER,
+	NUMBER, // text i s příponou, hodnotu určí parse_number()
+	RUNE, // text i s apostrofy, hodnotu určí rune_value()
 	STRING, // text i s oddělovači, hodnotu složí unquote()
 	EOF,
 };

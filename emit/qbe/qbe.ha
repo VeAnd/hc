@@ -391,5 +391,17 @@ fn mnemonic(op: ir::op) str = {
 		yield "udiv";
 	case ir::op::UREM =>
 		yield "urem";
+	case ir::op::AND =>
+		yield "and";
+	case ir::op::OR =>
+		yield "or";
+	case ir::op::XOR =>
+		yield "xor";
+	case ir::op::SHL =>
+		yield "shl";
+	case ir::op::SAR =>
+		yield "sar";
+	case ir::op::SHR =>
+		yield "shr";
 	};
 };

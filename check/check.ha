@@ -19,6 +19,9 @@ export type object = struct {
 	_type: *typesys::_type, // neplatný, dokud není vyhodnocený
 	global_var: nullable *variable, // jen u globálních "let" a "const"
 	constant: (u64 | string_constant | void), // hodnota "def"
+	// "def" z čísla bez přípony a bez zapsaného typu: číslo se
+	// přizpůsobí místu použití, _type je jen výchozí typ podle hodnoty
+	flexible: bool,
 };
 
 export type context = struct {
@@ -86,6 +89,7 @@ fn collect(ctx: *context, sub: *ast::subunit) (void | nomem) = {
 				_type = t,
 				global_var = null,
 				constant = void,
+				flexible = false,
 			})?;
 			append(ctx.objects, obj)?;
 		case *object =>
@@ -282,6 +286,8 @@ fn walk_expr(ctx: *context, e: *ast::expr) (void | nomem) = {
 	match (e.repr) {
 	case u64 => void;
 	case bool => void;
+	case ast::typed_literal => void;
+	case ast::rune_literal => void;
 	case ast::void_literal => void;
 	case ast::string_literal => void;
 	case let n: ast::name =>

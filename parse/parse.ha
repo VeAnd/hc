@@ -3,7 +3,6 @@ use ascii;
 use ast;
 use lex;
 use source;
-use strconv;
 use strings;
 
 export type parser = struct {
@@ -425,6 +424,8 @@ fn named(id: ast::ident) (ast::builtin | ast::name) = {
 			return ast::builtin::VOID;
 		case "opaque" =>
 			return ast::builtin::OPAQUE;
+		case "rune" =>
+			return ast::builtin::RUNE;
 		case "uint" =>
 			return ast::builtin::UINT;
 		case "i8" =>
@@ -449,16 +450,26 @@ fn named(id: ast::ident) (ast::builtin | ast::name) = {
 	return ast::name { ident = id };
 };
 
-// Priority od nejslabší: "||", "&&", "==" "!=", potom "<" "<=" ">" ">=",
-// potom "+" "-", "*" "/" "%", přetypování ":" a nakonec unární
-// "-" "!" "&" "*".
+// Priority od nejslabší: "||", "^^", "&&", "==" "!=", potom "<" "<=" ">" ">=",
+// potom "|", "^", "&", "<<" ">>", "+" "-", "*" "/" "%", přetypování ":"
+// a nakonec unární "-" "!" "~" "&" "*".
 // Všechny binární operátory jsou levě asociativní.
 fn expr(p: *parser) (ast::expr | lex::error | nomem) = {
-	let left = conjunction(p)?;
+	let left = exclusive(p)?;
 	for (p.tok.kind == lex::kind::OR_OR) {
 		const pos = advance(p)?.pos;
-		const right = conjunction(p)?;
+		const right = exclusive(p)?;
 		left = combine(ast::binop::LOR, pos, left, right)?;
+	};
+	return left;
+};
+
+fn exclusive(p: *parser) (ast::expr | lex::error | nomem) = {
+	let left = conjunction(p)?;
+	for (p.tok.kind == lex::kind::CARET_CARET) {
+		const pos = advance(p)?.pos;
+		const right = conjunction(p)?;
+		left = combine(ast::binop::LXOR, pos, left, right)?;
 	};
 	return left;
 };
@@ -492,7 +503,7 @@ fn equality(p: *parser) (ast::expr | lex::error | nomem) = {
 };
 
 fn relation(p: *parser) (ast::expr | lex::error | nomem) = {
-	let left = additive(p)?;
+	let left = bit_or(p)?;
 	for (true) {
 		const op = switch (p.tok.kind) {
 		case lex::kind::LESS =>
@@ -503,6 +514,54 @@ fn relation(p: *parser) (ast::expr | lex::error | nomem) = {
 			yield ast::binop::GT;
 		case lex::kind::GREATER_EQUAL =>
 			yield ast::binop::GE;
+		case =>
+			break;
+		};
+		const pos = advance(p)?.pos;
+		const right = bit_or(p)?;
+		left = combine(op, pos, left, right)?;
+	};
+	return left;
+};
+
+fn bit_or(p: *parser) (ast::expr | lex::error | nomem) = {
+	let left = bit_xor(p)?;
+	for (p.tok.kind == lex::kind::PIPE) {
+		const pos = advance(p)?.pos;
+		const right = bit_xor(p)?;
+		left = combine(ast::binop::BOR, pos, left, right)?;
+	};
+	return left;
+};
+
+fn bit_xor(p: *parser) (ast::expr | lex::error | nomem) = {
+	let left = bit_and(p)?;
+	for (p.tok.kind == lex::kind::CARET) {
+		const pos = advance(p)?.pos;
+		const right = bit_and(p)?;
+		left = combine(ast::binop::BXOR, pos, left, right)?;
+	};
+	return left;
+};
+
+fn bit_and(p: *parser) (ast::expr | lex::error | nomem) = {
+	let left = shift(p)?;
+	for (p.tok.kind == lex::kind::AMPERSAND) {
+		const pos = advance(p)?.pos;
+		const right = shift(p)?;
+		left = combine(ast::binop::BAND, pos, left, right)?;
+	};
+	return left;
+};
+
+fn shift(p: *parser) (ast::expr | lex::error | nomem) = {
+	let left = additive(p)?;
+	for (true) {
+		const op = switch (p.tok.kind) {
+		case lex::kind::LESS_LESS =>
+			yield ast::binop::SHL;
+		case lex::kind::GREATER_GREATER =>
+			yield ast::binop::SHR;
 		case =>
 			break;
 		};
@@ -587,6 +646,8 @@ fn unary(p: *parser) (ast::expr | lex::error | nomem) = {
 		yield ast::unop::NEG;
 	case lex::kind::EXCLAMATION =>
 		yield ast::unop::NOT;
+	case lex::kind::TILDE =>
+		yield ast::unop::BNOT;
 	case lex::kind::AMPERSAND =>
 		yield ast::unop::ADDR;
 	case lex::kind::STAR =>
@@ -757,14 +818,11 @@ fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 		return inner;
 	};
 	if (p.tok.kind == lex::kind::NUMBER) {
-		const value = match (strconv::stou64(p.tok.text)) {
-		case let n: u64 =>
-			yield n;
-		case =>
-			return fail(p, "číslo je mimo rozsah");
-		};
-		advance(p)?;
-		return ast::expr { pos = pos, repr = value };
+		return number_literal(p);
+	};
+	if (p.tok.kind == lex::kind::RUNE) {
+		const value = lex::rune_value(advance(p)?.text);
+		return ast::expr { pos = pos, repr = value: ast::rune_literal };
 	};
 	if (p.tok.kind != lex::kind::IDENT) {
 		return fail(p, "očekáván výraz");
@@ -778,6 +836,50 @@ fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 		return struct_literal(p, pos, id);
 	};
 	return ast::expr { pos = pos, repr = ast::name { ident = id } };
+};
+
+// Číslo bez přípony má jen hodnotu, s příponou i typ.
+fn number_literal(p: *parser) (ast::expr | lex::error | nomem) = {
+	const pos = p.tok.pos;
+	const n = match (lex::parse_number(advance(p)?.text)) {
+	case let n: lex::number =>
+		yield n;
+	case =>
+		return fail(p, "neplatné číslo"); // lexer to už vyloučil
+	};
+	if (n.suffix == "") {
+		return ast::expr { pos = pos, repr = n.value };
+	};
+	const kind = switch (n.suffix) {
+	case "i" =>
+		yield ast::builtin::INT;
+	case "u" =>
+		yield ast::builtin::UINT;
+	case "z" =>
+		yield ast::builtin::SIZE;
+	case "i8" =>
+		yield ast::builtin::I8;
+	case "i16" =>
+		yield ast::builtin::I16;
+	case "i32" =>
+		yield ast::builtin::I32;
+	case "i64" =>
+		yield ast::builtin::I64;
+	case "u8" =>
+		yield ast::builtin::U8;
+	case "u16" =>
+		yield ast::builtin::U16;
+	case "u32" =>
+		yield ast::builtin::U32;
+	case "u64" =>
+		yield ast::builtin::U64;
+	case =>
+		abort("neznámá přípona");
+	};
+	return ast::expr {
+		pos = pos,
+		repr = ast::typed_literal { value = n.value, kind = kind },
+	};
 };
 
 // "{ x = 1, y = 2 }" za jménem typu. Za posledním polem smí být čárka.
@@ -947,6 +1049,22 @@ fn statement(p: *parser) (ast::expr | lex::error | nomem) = {
 		yield ast::binop::DIV;
 	case lex::kind::PERCENT_EQUAL =>
 		yield ast::binop::MOD;
+	case lex::kind::AMPERSAND_EQUAL =>
+		yield ast::binop::BAND;
+	case lex::kind::PIPE_EQUAL =>
+		yield ast::binop::BOR;
+	case lex::kind::CARET_EQUAL =>
+		yield ast::binop::BXOR;
+	case lex::kind::LESS_LESS_EQUAL =>
+		yield ast::binop::SHL;
+	case lex::kind::GREATER_GREATER_EQUAL =>
+		yield ast::binop::SHR;
+	case lex::kind::AND_AND_EQUAL =>
+		yield ast::binop::LAND;
+	case lex::kind::OR_OR_EQUAL =>
+		yield ast::binop::LOR;
+	case lex::kind::CARET_CARET_EQUAL =>
+		yield ast::binop::LXOR;
 	case =>
 		return left;
 	};
@@ -968,8 +1086,7 @@ fn local_binding(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	const is_const = advance(p)?.kind == lex::kind::CONST;
 	const var_name = simple_name(p, "očekáváno jméno proměnné")?;
-	want(p, lex::kind::COLON, "typ proměnné je zatím povinný")?;
-	const t = type_ref(p)?;
+	const t = opt_type(p)?;
 	want(p, lex::kind::EQUAL, "očekáváno '='")?;
 	const value = alloc(expr(p)?)?;
 	return ast::expr {

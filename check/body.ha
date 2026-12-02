@@ -113,7 +113,17 @@ fn check_binding(
 	pos: source::pos,
 	b: ast::binding,
 ) (*expr | void | nomem) = {
-	const t = walk_type(ctx, b._type, false)?;
+	let t = typesys::lookup_invalid(&ctx.store)?;
+	match (b._type) {
+	case let written: *ast::_type =>
+		t = walk_type(ctx, written, false)?;
+	case null =>
+		match (infer_declared(ctx, b.init)?) {
+		case let inferred: *typesys::_type =>
+			t = inferred;
+		case void => void; // chyba je ohlášená, typ zůstane neplatný
+		};
+	};
 	// inicializátor ještě novou proměnnou nevidí
 	const init = check_initializer(ctx, pos, b.init, t)?;
 	// proměnná vzniká i po chybě, ať nepřibývají další hlášení
@@ -197,7 +207,9 @@ fn check_assign(
 			left = a.target,
 			right = a.value,
 		};
-		yield check_binary(ctx, pos, operation, target._type)?;
+		yield if (ast::is_logical(op))
+			check_logical(ctx, pos, operation, target._type)?
+		else check_binary(ctx, pos, operation, target._type)?;
 	case void =>
 		yield check_expr(ctx, a.value, target._type)?;
 	};
@@ -263,9 +275,25 @@ fn check_store(
 	addr: *expr,
 ) (*expr | void | nomem) = {
 	const referent = referent_of(addr.result) as *typesys::_type;
-	if (a.op is ast::binop && !is_integer(referent)) {
-		report(ctx, pos, "aritmetika vyžaduje celočíselný typ")?;
-		return;
+	match (a.op) {
+	case let op: ast::binop =>
+		if (op == ast::binop::LAND || op == ast::binop::LOR) {
+			// vedlejší účinky pravé strany by se musely přeskakovat
+			report(ctx, pos,
+				"'&&=' a '||=' zatím jen pro proměnné")?;
+			return;
+		} else if (op == ast::binop::LXOR) {
+			if (!is_bool(referent)) {
+				report(ctx, pos,
+					"výsledkem logické operace je bool")?;
+				return;
+			};
+		} else if (!is_integer(referent)) {
+			report(ctx, pos,
+				"aritmetika vyžaduje celočíselný typ")?;
+			return;
+		};
+	case void => void;
 	};
 	const value = match (check_expr(ctx, a.value, referent)?) {
 	case let x: *expr =>

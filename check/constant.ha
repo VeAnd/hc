@@ -14,22 +14,32 @@ fn resolve_constant(
 ) (void | nomem) = {
 	const before = len(ctx.diags);
 	walk_expr(ctx, c.init)?;
-	const t = match (c._type) {
-	case let t: *ast::_type =>
-		yield walk_type(ctx, t, false)?;
+	let t = typesys::lookup_invalid(&ctx.store)?;
+	match (c._type) {
+	case let written: *ast::_type =>
+		t = walk_type(ctx, written, false)?;
 	case null =>
-		if (len(ctx.diags) == before) {
-			report(ctx, obj.decl.pos,
-				"typ konstanty je zatím povinný")?;
+		if (len(ctx.diags) != before) {
+			return;
 		};
-		return;
+		match (infer_declared(ctx, c.init)?) {
+		case let inferred: *typesys::_type =>
+			t = inferred;
+		case void =>
+			return;
+		};
 	};
 	obj._type = t;
 	if (len(ctx.diags) != before
 			|| typesys::dealias(t).repr is typesys::invalid) {
 		return;
 	};
-	if (!is_integer(t) && !is_bool(t) && !is_string(t)) {
+	if (c._type is null && !(c.init.repr is ast::array_literal)
+			&& infer(ctx, c.init)? is void
+			&& flexible_value(ctx, c.init)? is flexible) {
+		obj.flexible = true;
+	};
+	if (!is_integer(t) && !is_bool(t) && !is_string(t) && !is_rune(t)) {
 		report(ctx, obj.decl.pos,
 			"zatím jen celočíselné konstanty, bool a řetězce")?;
 		return;
@@ -50,15 +60,26 @@ fn resolve_global(
 		walk_expr(ctx, e)?;
 	case null => void;
 	};
-	const t = match (g._type) {
-	case let t: *ast::_type =>
-		yield walk_type(ctx, t, false)?;
+	let t = typesys::lookup_invalid(&ctx.store)?;
+	match (g._type) {
+	case let written: *ast::_type =>
+		t = walk_type(ctx, written, false)?;
 	case null =>
-		if (len(ctx.diags) == before) {
-			report(ctx, obj.decl.pos,
-				"typ globální proměnné je zatím povinný")?;
+		const init = match (g.init) {
+		case let e: *ast::expr =>
+			yield e;
+		case null =>
+			return; // parser to vyloučil
 		};
-		return;
+		if (len(ctx.diags) != before) {
+			return;
+		};
+		match (infer_declared(ctx, init)?) {
+		case let inferred: *typesys::_type =>
+			t = inferred;
+		case void =>
+			return;
+		};
 	};
 	obj._type = t;
 	// proměnná vzniká i po chybě, ať nepřibývají další hlášení
@@ -271,6 +292,9 @@ fn check_def_access(
 	if (obj.constant is void) {
 		return; // chyba v deklaraci už byla ohlášena
 	};
+	if (obj.flexible) {
+		return check_flexible_def(ctx, pos, obj, expected);
+	};
 	if (obj._type != expected) {
 		report(ctx, pos, "typ konstanty neodpovídá")?;
 		return;
@@ -294,14 +318,46 @@ fn check_def_access(
 	})?;
 };
 
-// Typ konstanty z "def" pro infer.
+// Konstanta z čísla bez přípony se vejde do kteréhokoli celočíselného typu,
+// do kterého se vejde její hodnota.
+fn check_flexible_def(
+	ctx: *context,
+	pos: source::pos,
+	obj: *object,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	const v = obj.constant as u64;
+	const negative = is_signed(obj._type) && (v: i64) < 0;
+	if (!is_integer(expected)) {
+		report(ctx, pos, "typ konstanty neodpovídá")?;
+		return;
+	};
+	if (negative) {
+		const smallest = -(typesys::largest(kind_of(expected)): i64) - 1;
+		if (!is_signed(expected) || (v: i64) < smallest) {
+			report(ctx, pos, "hodnota konstanty se do typu nevejde")?;
+			return;
+		};
+	} else if (v > typesys::largest(kind_of(expected))) {
+		report(ctx, pos, "hodnota konstanty se do typu nevejde")?;
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		terminates = false,
+		value = eval::truncate(kind_of(expected), v),
+	})?;
+};
+
+// Typ konstanty z "def" pro infer. Číslo bez přípony typ nemá.
 fn infer_constant(
 	ctx: *context,
 	id: ast::ident,
 ) (*typesys::_type | void | nomem) = {
 	match (find_object(ctx, id)?) {
 	case let obj: *object =>
-		if (obj.decl.decl is ast::decl_const) {
+		if (obj.decl.decl is ast::decl_const && !obj.flexible) {
 			return obj._type;
 		};
 	case null => void;

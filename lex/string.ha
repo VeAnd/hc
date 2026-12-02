@@ -130,3 +130,65 @@ export fn unquote(literal: str, out: *[]u8) (void | nomem) = {
 		i += e.length;
 	};
 };
+
+// Literál rune, počáteční apostrof už je spotřebovaný. "\x41" je kódový
+// bod U+0041, ne bajt.
+fn rune_token(l: *lexer, pos: source::pos, start: size) (token | error) = {
+	const at = l.pos;
+	const invalid_rune = source::diag {
+		at = pos,
+		msg = "neplatný literál rune",
+	}: error;
+	if (l.off >= len(l.data)) {
+		return invalid_rune;
+	};
+	match (rune_at(l.data[l.off..])) {
+	case let r: (rune, size) =>
+		for (let i = 0z; i < r.1; i += 1) {
+			advance(l);
+		};
+	case invalid =>
+		return source::diag {
+			at = at,
+			msg = "neplatná escape sekvence",
+		}: error;
+	case void =>
+		return invalid_rune;
+	};
+	if (peek(l) != '\'' || l.off >= len(l.data)) {
+		return invalid_rune;
+	};
+	advance(l);
+	return token { kind = kind::RUNE, pos = pos, text = text(l, start) };
+};
+
+// Znak na začátku dat a počet jeho bajtů. Apostrof a nový řádek na místě
+// znaku void; "\" začíná escape sekvenci.
+fn rune_at(data: []u8) ((rune, size) | invalid | void) = {
+	if (data[0] == '\'') {
+		return;
+	};
+	if (data[0] == '\\') {
+		const e = read_escape(data[1..])?;
+		const r = match (e.value) {
+		case let b: u8 =>
+			yield b: u32: rune;
+		case let r: rune =>
+			yield r;
+		};
+		return (r, e.length + 1);
+	};
+	const d = utf8::decode(data);
+	match (utf8::next(&d)) {
+	case let r: rune =>
+		return (r, utf8::position(&d));
+	case =>
+		return void;
+	};
+};
+
+// Hodnota literálu rune. Text musí pocházet z next().
+export fn rune_value(literal: str) rune = {
+	const data = strings::toutf8(literal);
+	return (rune_at(data[1..]) as (rune, size)).0;
+};

@@ -76,8 +76,84 @@ use strings;
 	for (let want .. expected) {
 		assert(next(&l)!.kind == want);
 	};
-	let b = init(strings::toutf8("|"), 0);
-	assert(next(&b) is error);
+};
+
+@test fn bit_operators() void = {
+	let l = init(strings::toutf8(
+		"| ^ ~ << >> ^^ &= |= ^= <<= >>= &&= ||= ^^= < <= > >="), 0);
+	const expected = [
+		kind::PIPE, kind::CARET, kind::TILDE, kind::LESS_LESS,
+		kind::GREATER_GREATER, kind::CARET_CARET, kind::AMPERSAND_EQUAL,
+		kind::PIPE_EQUAL, kind::CARET_EQUAL, kind::LESS_LESS_EQUAL,
+		kind::GREATER_GREATER_EQUAL, kind::AND_AND_EQUAL,
+		kind::OR_OR_EQUAL, kind::CARET_CARET_EQUAL, kind::LESS,
+		kind::LESS_EQUAL, kind::GREATER, kind::GREATER_EQUAL, kind::EOF,
+	];
+	for (let want .. expected) {
+		assert(next(&l)!.kind == want);
+	};
+};
+
+@test fn numbers() void = {
+	const good: [_](str, u64, str) = [
+		("0", 0, ""), ("42", 42, ""), ("0x1F", 31, ""),
+		("0xdead_beef", 0xdeadbeef, ""), ("0o17", 15, ""),
+		("0b101", 5, ""), ("1_000", 1000, ""), ("2e3", 2000, ""),
+		("2e+3", 2000, ""), ("5u8", 5, "u8"), ("0xffi64", 255, "i64"),
+		("7z", 7, "z"), ("1i", 1, "i"), ("0u", 0, "u"),
+		("18446744073709551615", ~0u64, ""),
+	];
+	for (let g .. good) {
+		const n = parse_number(g.0)!;
+		assert(n.value == g.1);
+		assert(n.suffix == g.2);
+	};
+	const bad = [
+		"0123", "0x", "0b12", "0o8", "1__0", "1_", "0x_1", "5k", "1e",
+		"5u7", "00", "0_1",
+	];
+	for (let b .. bad) {
+		assert(parse_number(b) is bad_number);
+	};
+	assert(parse_number("18446744073709551616") is out_of_range);
+	assert(parse_number("1e30") is out_of_range);
+};
+
+@test fn number_tokens() void = {
+	let l = init(strings::toutf8("0x1e+5 1e+5 12u8+1"), 0);
+	let t = next(&l)!;
+	assert(t.kind == kind::NUMBER && t.text == "0x1e");
+	assert(next(&l)!.kind == kind::PLUS);
+	assert(next(&l)!.kind == kind::NUMBER);
+	t = next(&l)!;
+	assert(t.kind == kind::NUMBER && t.text == "1e+5");
+	t = next(&l)!;
+	assert(t.text == "12u8");
+	assert(next(&l)!.kind == kind::PLUS);
+	assert(next(&l)!.kind == kind::NUMBER);
+	let bad = init(strings::toutf8("0b102"), 0);
+	assert(next(&bad) is error);
+};
+
+@test fn runes() void = {
+	const good: [_](str, rune) = [
+		("'a'", 'a'), ("'\\n'", '\n'), ("'\\''", '\''),
+		("'\\\\'", '\\'), ("'\\x41'", 'A'), ("'\\u00e9'", 'é'),
+		("'é'", 'é'), ("'\\0'", '\0'), ("'\"'", '"'),
+	];
+	for (let g .. good) {
+		let l = init(strings::toutf8(g.0), 0);
+		const t = next(&l)!;
+		assert(t.kind == kind::RUNE);
+		assert(t.text == g.0);
+		assert(rune_value(t.text) == g.1);
+		assert(next(&l)!.kind == kind::EOF);
+	};
+	const bad = ["''", "'ab'", "'a", "'\\q'", "'''", "'"];
+	for (let b .. bad) {
+		let l = init(strings::toutf8(b), 0);
+		assert(next(&l) is error);
+	};
 };
 
 @test fn ampersand() void = {

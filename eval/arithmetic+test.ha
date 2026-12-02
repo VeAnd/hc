@@ -42,3 +42,22 @@ use ast;
 	const r = binary(ast::binop::MOD, ast::builtin::I64, min, minus_one);
 	assert(r as u64 == 0);
 };
+
+@test fn bit_operations() void = {
+	assert(binary(ast::binop::BAND, ast::builtin::U8, 0xf0, 0x3c) as u64 == 0x30);
+	assert(binary(ast::binop::BOR, ast::builtin::U8, 0xf0, 0x0f) as u64 == 0xff);
+	assert(binary(ast::binop::BXOR, ast::builtin::U8, 0xff, 0x0f) as u64 == 0xf0);
+	assert(binary(ast::binop::LXOR, ast::builtin::BOOL, 1, 1) as u64 == 0);
+	assert(unary(ast::unop::BNOT, ast::builtin::U8, 0x0f) == 0xf0);
+	assert(unary(ast::unop::BNOT, ast::builtin::I32, 0): i64 == -1);
+};
+
+@test fn shifts() void = {
+	assert(binary(ast::binop::SHL, ast::builtin::U8, 0x81, 1) as u64 == 0x02);
+	assert(binary(ast::binop::SHL, ast::builtin::INT, 1, 31) as u64: i64 == -2147483648);
+	assert(binary(ast::binop::SHR, ast::builtin::U32, 0x80000000, 31) as u64 == 1);
+	// vpravo se znaménkem se rozšiřuje znaménko
+	const minus_eight = unary(ast::unop::NEG, ast::builtin::INT, 8);
+	assert(binary(ast::binop::SHR, ast::builtin::INT, minus_eight, 1) as u64: i64 == -4);
+	assert(binary(ast::binop::SHR, ast::builtin::U64, ~0u64, 60) as u64 == 15);
+};

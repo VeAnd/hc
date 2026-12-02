@@ -25,7 +25,7 @@ export fn builtin(b: ast::builtin) layout = {
 	case ast::builtin::I16, ast::builtin::U16 =>
 		yield layout { bytes = 2, alignment = 2 };
 	case ast::builtin::INT, ast::builtin::UINT, ast::builtin::I32,
-			ast::builtin::U32 =>
+			ast::builtin::U32, ast::builtin::RUNE =>
 		yield layout { bytes = 4, alignment = 4 };
 	case ast::builtin::SIZE, ast::builtin::I64, ast::builtin::U64 =>
 		yield layout { bytes = 8, alignment = 8 };
@@ -39,7 +39,7 @@ export fn builtin(b: ast::builtin) layout = {
 export fn is_integer(b: ast::builtin) bool = {
 	switch (b) {
 	case ast::builtin::BOOL, ast::builtin::STR, ast::builtin::VOID,
-			ast::builtin::OPAQUE =>
+			ast::builtin::OPAQUE, ast::builtin::RUNE =>
 		return false;
 	case =>
 		return true;

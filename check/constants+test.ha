@@ -16,7 +16,7 @@
 
 @test fn constant_errors() void = {
 	assert(error_count("def A: int = B; def B: int = A;") == 1);
-	assert(error_count("def A = 1;") == 1);
+	assert(error_count("def A = [1, 2];") == 1);
 	assert(error_count("def A: int = nic; fn f() int = A;") == 1);
 	assert(error_count("def A: int = f(); fn f() int = 1;") == 1);
 	assert(error_count("def A: int = 1; fn f() size = A;") == 1);
@@ -40,7 +40,7 @@
 		"const k: int = 1; fn f() void = { let p: *int = &k; };") == 1);
 	assert(error_count("let a: int = 1; let b: int = a;") == 1);
 	assert(error_count("let x: int = x;") == 1);
-	assert(error_count("let a = 1; fn f() int = a;") == 1);
+	assert(error_count("let a = []; fn f() int = 1;") == 1);
 };
 
 @test fn global_data() void = {

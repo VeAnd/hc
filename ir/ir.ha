@@ -19,6 +19,12 @@ export type op = enum {
 	REM,
 	UDIV, // bez znaménka
 	UREM,
+	AND,
+	OR,
+	XOR,
+	SHL,
+	SAR, // posun vpravo se znaménkem
+	SHR, // posun vpravo bez znaménka
 };
 
 // dest = left op right

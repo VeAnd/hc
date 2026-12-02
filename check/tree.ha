@@ -1,5 +1,6 @@
 // Typovaný strom: výstup sémantické analýzy a vstup pro lower/.
 use ast;
+use eval;
 use source;
 use strings;
 use typesys;
@@ -275,6 +276,10 @@ fn check_expr(
 	return match (e.repr) {
 	case let n: u64 =>
 		yield check_constant(ctx, e.pos, n, expected)?;
+	case let l: ast::typed_literal =>
+		yield check_typed_literal(ctx, e.pos, l, expected)?;
+	case let r: ast::rune_literal =>
+		yield check_rune(ctx, e.pos, r, expected)?;
 	case let v: bool =>
 		yield check_constant(ctx, e.pos, v, expected)?;
 	case ast::void_literal =>
@@ -331,6 +336,44 @@ fn check_constant(
 	})?;
 };
 
+// Celé číslo s příponou: typ je dán příponou, příliš velká hodnota se
+// zkrátí.
+fn check_typed_literal(
+	ctx: *context,
+	pos: source::pos,
+	l: ast::typed_literal,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	if (kind_of(expected) != l.kind || !is_integer(expected)) {
+		report(ctx, pos, "hodnota neodpovídá typu")?;
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		terminates = false,
+		value = eval::truncate(l.kind, l.value),
+	})?;
+};
+
+fn check_rune(
+	ctx: *context,
+	pos: source::pos,
+	r: rune,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	if (!is_rune(expected)) {
+		report(ctx, pos, "hodnota neodpovídá typu")?;
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		terminates = false,
+		value = r: u32: u64,
+	})?;
+};
+
 fn check_string(
 	ctx: *context,
 	pos: source::pos,
@@ -349,7 +392,8 @@ fn check_string(
 	})?;
 };
 
-// Aritmetika: oba operandy i výsledek mají stejný celočíselný typ.
+// Aritmetika, bitové operace a posuny: oba operandy i výsledek mají stejný
+// celočíselný typ.
 fn check_binary(
 	ctx: *context,
 	pos: source::pos,
@@ -376,12 +420,32 @@ fn check_binary(
 		report(ctx, pos, "dělení nulou")?;
 		return;
 	};
+	if (is_bad_shift(b.op, right, expected)) {
+		report(ctx, pos,
+			"posun o záporný nebo příliš velký počet bitů")?;
+		return;
+	};
 	return alloc(expr {
 		pos = pos,
 		result = expected,
 		terminates = false,
 		value = binary { op = b.op, left = left, right = right },
 	})?;
+};
+
+// Posun o konstantní počet bitů, který je záporný nebo není menší než
+// šířka typu. Takový výsledek spec nechává na implementaci.
+fn is_bad_shift(op: ast::binop, right: *expr, t: *typesys::_type) bool = {
+	if (!ast::is_shift(op)) {
+		return false;
+	};
+	return match (constant_value(right)) {
+	case let n: u64 =>
+		yield (is_signed(t) && (n: i64) < 0)
+			|| n >= (t.layout.bytes * 8): u64;
+	case void =>
+		yield false;
+	};
 };
 
 // Dělení konstantní nulou, i když vznikne až výpočtem.
@@ -451,6 +515,12 @@ fn check_unary(
 				"unární minus vyžaduje znaménkový typ")?;
 			return;
 		};
+	case ast::unop::BNOT =>
+		if (!is_integer(expected)) {
+			report(ctx, pos,
+				"'~' vyžaduje celočíselný typ")?;
+			return;
+		};
 	};
 
 	let operand: nullable *expr = null;
@@ -509,7 +579,7 @@ fn check_cast(
 	if (typesys::dealias(from).repr is typesys::invalid) {
 		return;
 	};
-	if (!(is_integer(from) && is_integer(target))
+	if (!(is_integer_like(from) && is_integer_like(target))
 			&& !(is_pointer(from) && is_pointer(target))
 			&& typesys::dealias(from) != typesys::dealias(target)) {
 		report(ctx, pos, "takto přetypovat nelze")?;
@@ -698,8 +768,8 @@ fn check_comparison(
 		return;
 	};
 	const equality = b.op == ast::binop::EQ || b.op == ast::binop::NE;
-	if (!is_integer(t) && !(equality
-			&& (is_bool(t) || is_pointer(t) || is_string(t)))) {
+	if (!is_integer(t) && !(equality && (is_bool(t) || is_rune(t)
+			|| is_pointer(t) || is_string(t)))) {
 		report(ctx, pos, "tyto hodnoty nelze porovnat")?;
 		return;
 	};
@@ -732,6 +802,12 @@ fn infer(
 	match (e.repr) {
 	case bool =>
 		return typesys::lookup_builtin(&ctx.store, ast::builtin::BOOL)?;
+	case let l: ast::typed_literal =>
+		return typesys::lookup_builtin(&ctx.store, l.kind)?;
+	case ast::rune_literal =>
+		return typesys::lookup_builtin(&ctx.store, ast::builtin::RUNE)?;
+	case ast::void_literal =>
+		return typesys::lookup_builtin(&ctx.store, ast::builtin::VOID)?;
 	case ast::string_literal =>
 		return typesys::lookup_builtin(&ctx.store, ast::builtin::STR)?;
 	case let n: ast::name =>
@@ -757,7 +833,7 @@ fn infer(
 		return typesys::lookup_builtin(&ctx.store, ast::builtin::SIZE)?;
 	case let u: ast::unary =>
 		switch (u.op) {
-		case ast::unop::NEG, ast::unop::NOT =>
+		case ast::unop::NEG, ast::unop::NOT, ast::unop::BNOT =>
 			return infer(ctx, u.operand);
 		case ast::unop::ADDR =>
 			return infer_address(ctx, u.operand);
@@ -924,7 +1000,19 @@ fn is_opaque_pointer(t: *typesys::_type) bool = {
 
 // Typy, které se vejdou do jednoho registru a umíme je uložit.
 fn is_scalar(t: *typesys::_type) bool =
-	is_integer(t) || is_bool(t) || is_pointer(t);
+	is_integer(t) || is_bool(t) || is_rune(t) || is_pointer(t);
+
+fn is_rune(t: *typesys::_type) bool = {
+	match (typesys::dealias(t).repr) {
+	case let b: ast::builtin =>
+		return b == ast::builtin::RUNE;
+	case => void;
+	};
+	return false;
+};
+
+// Typy, mezi kterými se smí přetypovat jako mezi čísly.
+fn is_integer_like(t: *typesys::_type) bool = is_integer(t) || is_rune(t);
 
 fn is_integer(t: *typesys::_type) bool = {
 	match (typesys::dealias(t).repr) {

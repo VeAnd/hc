@@ -1,4 +1,4 @@
-use os;
+//use os;
 
 type pt = struct { x: int };
 
@@ -11,13 +11,25 @@ fn change(p: *pt) pt = {
 };
 
 export fn answer() int = {
-	let v: pt = pt { x = 1 };
-	//return pick(v, change(&v));
-	let y: pt = change(&v);
-	const z: int =  pick(v,y);
-	return z;
+	return answer3();
 };
 
+fn answer1() int = {
+	let v: pt = pt { x = 1 };
+	return pick(v, change(&v));
+};
+
+fn answer2() int = {
+	let v: pt = pt { x = 1 };
+	let y: pt = change(&v);
+	return pick(v,y);
+};
+
+fn answer3() int = {
+	let v: pt = pt { x = 1 };
+	let first: pt = v;
+	return pick(first, change(&v));
+};
 
 //export fn main() void = {
 //	os::exit(answer());

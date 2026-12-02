@@ -71,6 +71,18 @@ export fn binary(
 		yield a & b;
 	case ast::binop::LOR =>
 		yield a | b;
+	case ast::binop::LXOR, ast::binop::BXOR =>
+		yield a ^ b;
+	case ast::binop::BAND =>
+		yield a & b;
+	case ast::binop::BOR =>
+		yield a | b;
+	case ast::binop::SHL =>
+		yield if (b >= 64) 0u64 else a << b;
+	case ast::binop::SHR =>
+		yield if (signed) ((a: i64) >> (if (b >= 64) 63i64 else b: i64)): u64
+			else if (b >= 64) 0u64
+			else a >> b;
 	};
 	return truncate(t, result);
 };
@@ -82,6 +94,8 @@ export fn unary(op: ast::unop, t: ast::builtin, a: u64) u64 = {
 		return truncate(t, 0 - a);
 	case ast::unop::NOT =>
 		return truncate(t, a ^ 1);
+	case ast::unop::BNOT =>
+		return truncate(t, ~a);
 	case ast::unop::ADDR, ast::unop::DEREF =>
 		abort("operaci s ukazatelem nelze spočítat při překladu");
 	};

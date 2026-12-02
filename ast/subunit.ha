@@ -30,6 +30,7 @@ export type builtin = enum {
 	U16,
 	U32,
 	U64,
+	RUNE,
 };
 
 export type name = struct {
@@ -88,6 +89,15 @@ export type _type = struct {
 
 export type void_literal = void;
 
+// Celé číslo s příponou, např. "5u8". Hodnota je zatím neoříznutá.
+export type typed_literal = struct {
+	value: u64,
+	kind: builtin,
+};
+
+// Literál rune
+export type rune_literal = rune;
+
 // Hodnota po vyhodnocení escape sekvencí, vždy platné UTF-8.
 export type string_literal = struct {
 	value: str,
@@ -107,6 +117,12 @@ export type binop = enum {
 	GE,
 	LAND, // "&&"
 	LOR, // "||"
+	LXOR, // "^^"
+	BAND, // "&"
+	BOR, // "|"
+	BXOR, // "^"
+	SHL, // "<<"
+	SHR, // ">>"
 };
 
 export fn is_comparison(op: binop) bool = {
@@ -120,7 +136,9 @@ export fn is_comparison(op: binop) bool = {
 };
 
 export fn is_logical(op: binop) bool =
-	op == binop::LAND || op == binop::LOR;
+	op == binop::LAND || op == binop::LOR || op == binop::LXOR;
+
+export fn is_shift(op: binop) bool = op == binop::SHL || op == binop::SHR;
 
 export type binary = struct {
 	op: binop,
@@ -131,6 +149,7 @@ export type binary = struct {
 export type unop = enum {
 	NEG, // "-"
 	NOT, // "!"
+	BNOT, // "~"
 	ADDR, // "&"
 	DEREF, // "*"
 };
@@ -201,7 +220,7 @@ export type return_expr = struct {
 export type binding = struct {
 	name: str,
 	is_const: bool,
-	_type: *_type, // TODO: odvození typu
+	_type: nullable *_type, // null: typ se odvodí z inicializátoru
 	init: *expr,
 };
 
@@ -237,6 +256,7 @@ export type continue_stmt = void;
 export type expr = struct {
 	pos: source::pos, // u operátoru jeho pozice
 	repr: (u64 | bool | name | void_literal | string_literal | binary
+		| typed_literal | rune_literal
 		| block | return_expr | binding | assign | call | if_expr
 		| for_loop | break_stmt | continue_stmt | unary | cast | member
 		| struct_literal | array_literal | indexing | len_expr

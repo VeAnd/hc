@@ -132,7 +132,8 @@ fn lower_expr(
 		yield void;
 	case let b: check::binary =>
 		yield if (ast::is_comparison(b.op)) lower_compare(bld, b)?
-			else if (ast::is_logical(b.op)) lower_logical(bld, b)?
+			else if (ast::is_logical(b.op) && b.op != ast::binop::LXOR)
+				lower_logical(bld, b)?
 			else lower_binary(bld, e.result, b)?;
 	case let u: check::unary =>
 		yield lower_unary(bld, e.result, u)?;
@@ -313,8 +314,11 @@ fn lower_unary(
 			right = 0u64,
 		})?;
 		return dest;
+	case ast::unop::BNOT =>
+		const ones = if (size_of(t) == 8) ~0u64 else 0xffffffffu64;
+		return binary_inst(bld, t, ir::op::XOR, value, ones);
 	case ast::unop::ADDR, ast::unop::DEREF =>
-		abort("očekáván unární operátor \"-\" nebo \"!\"");
+		abort("očekáván unární operátor \"-\", \"!\" nebo \"~\"");
 	};
 };
 
@@ -1275,6 +1279,16 @@ fn operation(op: ast::binop, unsigned: bool) ir::op = {
 		yield if (unsigned) ir::op::UDIV else ir::op::DIV;
 	case ast::binop::MOD =>
 		yield if (unsigned) ir::op::UREM else ir::op::REM;
+	case ast::binop::BAND =>
+		yield ir::op::AND;
+	case ast::binop::BOR =>
+		yield ir::op::OR;
+	case ast::binop::BXOR, ast::binop::LXOR =>
+		yield ir::op::XOR;
+	case ast::binop::SHL =>
+		yield ir::op::SHL;
+	case ast::binop::SHR =>
+		yield if (unsigned) ir::op::SHR else ir::op::SAR;
 	case =>
 		abort("porovnání není aritmetická operace");
 	};

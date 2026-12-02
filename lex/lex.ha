@@ -37,27 +37,10 @@ export fn next(l: *lexer) (token | error) = {
 		return token { kind = keyword(word), pos = pos, text = word };
 	};
 	if (ascii::isdigit(r)) {
-		for (ascii::isdigit(peek(l))) {
-			advance(l);
-		};
-		if (is_name(peek(l))) {
-			return source::diag {
-				at = pos,
-				msg = "neplatné číslo",
-			}: error;
-		};
-		const number = text(l, start);
-		if (len(number) > 1 && strings::hasprefix(number, "0")) {
-			return source::diag {
-				at = pos,
-				msg = "číslo nesmí začínat nulou",
-			}: error;
-		};
-		return token {
-			kind = kind::NUMBER,
-			pos = pos,
-			text = number,
-		};
+		return number_token(l, pos, start);
+	};
+	if (r == '\'') {
+		return rune_token(l, pos, start);
 	};
 
 	if (r == '"' || r == '`') {
@@ -77,23 +60,26 @@ export fn next(l: *lexer) (token | error) = {
 	case '=' =>
 		yield follow(l, '=', kind::EQUAL_EQUAL, kind::EQUAL);
 	case '<' =>
-		yield follow(l, '=', kind::LESS_EQUAL, kind::LESS);
+		yield angle(l, '<', kind::LESS_LESS, kind::LESS_LESS_EQUAL,
+			kind::LESS, kind::LESS_EQUAL);
 	case '>' =>
-		yield follow(l, '=', kind::GREATER_EQUAL, kind::GREATER);
+		yield angle(l, '>', kind::GREATER_GREATER,
+			kind::GREATER_GREATER_EQUAL, kind::GREATER,
+			kind::GREATER_EQUAL);
 	case '!' =>
 		yield follow(l, '=', kind::NOT_EQUAL, kind::EXCLAMATION);
 	case '&' =>
-		yield follow(l, '&', kind::AND_AND, kind::AMPERSAND);
+		yield doubled(l, '&', kind::AND_AND, kind::AND_AND_EQUAL,
+			kind::AMPERSAND, kind::AMPERSAND_EQUAL);
 	case '|' =>
-		// samotné "|" zatím neumíme
-		if (peek(l) != '|') {
-			return source::diag {
-				at = pos,
-				msg = "neočekávaný znak",
-			}: error;
-		};
-		advance(l);
-		yield kind::OR_OR;
+		yield doubled(l, '|', kind::OR_OR, kind::OR_OR_EQUAL,
+			kind::PIPE, kind::PIPE_EQUAL);
+	case '^' =>
+		yield doubled(l, '^', kind::CARET_CARET,
+			kind::CARET_CARET_EQUAL, kind::CARET,
+			kind::CARET_EQUAL);
+	case '~' =>
+		yield kind::TILDE;
 	case '{' =>
 		yield kind::LBRACE;
 	case '[' =>
@@ -198,6 +184,77 @@ fn attribute(l: *lexer, pos: source::pos, start: size) (token | error) = {
 		}: error;
 	};
 	return token { kind = kind::ATTR_SYMBOL, pos = pos, text = word };
+};
+
+// Číselný literál: číslice, písmena a "_", u desítkového čísla i znaménko
+// kladného exponentu. Obsah se ověří až tady.
+fn number_token(l: *lexer, pos: source::pos, start: size) (token | error) = {
+	const prefixed = l.data[start] == '0' && l.off < len(l.data)
+		&& (peek(l) == 'x' || peek(l) == 'o' || peek(l) == 'b');
+	for (true) {
+		const c = peek(l);
+		if (is_name(c)) {
+			advance(l);
+		} else if (c == '+' && !prefixed && l.off + 1 < len(l.data)
+				&& (l.data[l.off - 1] == 'e'
+					|| l.data[l.off - 1] == 'E')
+				&& ascii::isdigit(l.data[l.off + 1]: u32: rune)) {
+			advance(l);
+		} else {
+			break;
+		};
+	};
+	const literal = text(l, start);
+	match (parse_number(literal)) {
+	case number => void;
+	case bad_number =>
+		const leading_zero = l.data[start] == '0'
+			&& l.off - start > 1
+			&& ascii::isdigit(l.data[start + 1]: u32: rune);
+		return source::diag {
+			at = pos,
+			msg = if (leading_zero) "číslo nesmí začínat nulou"
+				else "neplatné číslo",
+		}: error;
+	case out_of_range =>
+		return source::diag {
+			at = pos,
+			msg = "číslo je mimo rozsah",
+		}: error;
+	};
+	return token { kind = kind::NUMBER, pos = pos, text = literal };
+};
+
+// "&", "&&", "&=" a "&&=" (podobně "|" a "^")
+fn doubled(
+	l: *lexer,
+	second: rune,
+	pair: kind,
+	pair_assign: kind,
+	single: kind,
+	single_assign: kind,
+) kind = {
+	if (peek(l) == second) {
+		advance(l);
+		return follow(l, '=', pair_assign, pair);
+	};
+	return follow(l, '=', single_assign, single);
+};
+
+// "<", "<<", "<=" a "<<=" (podobně ">")
+fn angle(
+	l: *lexer,
+	second: rune,
+	shift: kind,
+	shift_assign: kind,
+	single: kind,
+	single_assign: kind,
+) kind = {
+	if (peek(l) == second) {
+		advance(l);
+		return follow(l, '=', shift_assign, shift);
+	};
+	return follow(l, '=', single_assign, single);
 };
 
 // Dvouznakový token, pokud následuje second, jinak jednoznakový.
