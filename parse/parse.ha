@@ -798,6 +798,9 @@ fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	if (p.tok.kind == lex::kind::FOR) {
 		return loop_expr(p);
 	};
+	if (p.tok.kind == lex::kind::SWITCH) {
+		return switch_expr(p);
+	};
 	if (p.tok.kind == lex::kind::LBRACKET) {
 		return array_literal(p);
 	};
@@ -1013,6 +1016,43 @@ fn loop_expr(p: *parser) (ast::expr | lex::error | nomem) = {
 	};
 };
 
+// "switch (hodnota) { case možnosti => příkazy; ... }"
+fn switch_expr(p: *parser) (ast::expr | lex::error | nomem) = {
+	const pos = p.tok.pos;
+	want(p, lex::kind::SWITCH, "očekáváno 'switch'")?;
+	want(p, lex::kind::LPAREN, "očekávána '('")?;
+	const value = alloc(expr(p)?)?;
+	want(p, lex::kind::RPAREN, "očekávána ')'")?;
+	want(p, lex::kind::LBRACE, "očekávána '{'")?;
+	let cases: []ast::switch_case = [];
+	for (p.tok.kind == lex::kind::CASE) {
+		advance(p)?;
+		let options: []*ast::expr = [];
+		for (p.tok.kind != lex::kind::FAT_ARROW) {
+			append(options, alloc(expr(p)?)?)?;
+			if (!accept(p, lex::kind::COMMA)?) {
+				break;
+			};
+		};
+		want(p, lex::kind::FAT_ARROW, "očekáváno '=>'")?;
+		let body: []*ast::expr = [];
+		for (p.tok.kind != lex::kind::CASE
+				&& p.tok.kind != lex::kind::RBRACE) {
+			append(body, alloc(statement(p)?)?)?;
+			want(p, lex::kind::SEMICOLON, "očekáván středník")?;
+		};
+		append(cases, ast::switch_case {
+			options = options,
+			body = body,
+		})?;
+	};
+	want(p, lex::kind::RBRACE, "očekávána '}' nebo 'case'")?;
+	return ast::expr {
+		pos = pos,
+		repr = ast::switch_expr { value = value, cases = cases },
+	};
+};
+
 // Větev "if" nebo část "for": příkaz, ale ne deklarace.
 fn branch(p: *parser) (ast::expr | lex::error | nomem) = {
 	if (p.tok.kind == lex::kind::LET || p.tok.kind == lex::kind::CONST) {
@@ -1033,6 +1073,18 @@ fn statement(p: *parser) (ast::expr | lex::error | nomem) = {
 	case lex::kind::CONTINUE =>
 		const pos = advance(p)?.pos;
 		return ast::expr { pos = pos, repr = ast::continue_stmt };
+	case lex::kind::YIELD =>
+		const pos = advance(p)?.pos;
+		let value: nullable *ast::expr = null;
+		if (p.tok.kind != lex::kind::SEMICOLON
+				&& p.tok.kind != lex::kind::RBRACE
+				&& p.tok.kind != lex::kind::CASE) {
+			value = alloc(expr(p)?)?;
+		};
+		return ast::expr {
+			pos = pos,
+			repr = ast::yield_expr { value = value },
+		};
 	case => void;
 	};
 	const left = expr(p)?;

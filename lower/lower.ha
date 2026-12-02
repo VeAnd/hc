@@ -30,6 +30,8 @@ type builder = struct {
 	slots: []slot,
 	break_label: str, // cíle skoků v nejvnitřnější smyčce
 	continue_label: str,
+	yield_label: str, // cíl "yield" v nejvnitřnějším bloku
+	yield_slot: (ir::temp | void), // kam se ukládá jeho hodnota
 	is_main: bool, // překládáme funkci "main"
 };
 
@@ -78,6 +80,8 @@ export fn program(
 			slots = [],
 			break_label = "",
 			continue_label = "",
+			yield_label = "",
+			yield_slot = void,
 			is_main = is_main,
 		};
 		const params = lower_params(&bld, f.params)?;
@@ -159,7 +163,11 @@ fn lower_expr(
 		pointer_operand(bld, l.addr)?;
 		yield l.count;
 	case let c: check::if_expr =>
-		lower_if(bld, c)?;
+		yield lower_if(bld, e.result, c)?;
+	case let s: check::switch_expr =>
+		yield lower_switch(bld, e.result, s)?;
+	case let y: check::yield_expr =>
+		lower_yield(bld, y)?;
 		yield void;
 	case let l: check::for_loop =>
 		lower_for(bld, l)?;
@@ -182,10 +190,7 @@ fn lower_expr(
 	case let c: check::call =>
 		yield lower_call(bld, e.result, c)?;
 	case let b: check::block =>
-		for (let item .. b.exprs) {
-			lower_expr(bld, item)?;
-		};
-		yield void;
+		yield lower_block(bld, e, b)?;
 	case let b: check::binding =>
 		lower_binding(bld, b)?;
 		yield void;
@@ -1034,6 +1039,12 @@ fn lower_store(
 	target: *check::variable,
 	e: *check::expr,
 ) (void | error | nomem) = {
+	if (e.terminates) {
+		// "let x: int = { return 1; };": hodnota nikdy nevznikne
+		lower_expr(bld, e)?;
+		bld.label = new_label(bld)?; // nedosažitelné pokračování
+		return;
+	};
 	const value = operand(bld, e)?;
 	const addr = address_of(bld, target)?;
 	store_value(bld, target._type, value, addr)?;
@@ -1089,11 +1100,13 @@ fn lower_compare(
 // případě zůstane neuzavřený a do výsledku se nedostane.
 fn lower_if(
 	bld: *builder,
+	t: *typesys::_type,
 	c: check::if_expr,
-) (void | error | nomem) = {
+) (u64 | ir::temp | void | error | nomem) = {
 	const cond = operand(bld, c.cond)?;
 	const then_label = new_label(bld)?;
 	const join_label = new_label(bld)?;
+	const slot = result_slot(bld, t)?;
 	match (c.otherwise) {
 	case null =>
 		close_block(bld, ir::jnz {
@@ -1101,7 +1114,8 @@ fn lower_if(
 			if_true = then_label,
 			if_false = join_label,
 		})?;
-		lower_branch(bld, then_label, c.then, join_label)?;
+		lower_valued_branch(bld, then_label, c.then, join_label, slot,
+			t)?;
 	case let other: *check::expr =>
 		const else_label = new_label(bld)?;
 		close_block(bld, ir::jnz {
@@ -1109,10 +1123,59 @@ fn lower_if(
 			if_true = then_label,
 			if_false = else_label,
 		})?;
-		lower_branch(bld, then_label, c.then, join_label)?;
-		lower_branch(bld, else_label, other, join_label)?;
+		lower_valued_branch(bld, then_label, c.then, join_label, slot,
+			t)?;
+		lower_valued_branch(bld, else_label, other, join_label, slot,
+			t)?;
 	};
 	bld.label = join_label;
+	return load_result(bld, t, slot)?;
+};
+
+// Slot pro hodnotu "if", "switch" nebo bloku; void, když hodnota není.
+fn result_slot(
+	bld: *builder,
+	t: *typesys::_type,
+) (ir::temp | void | nomem) = {
+	if (size_of(t) == 0) {
+		return;
+	};
+	return reserve(bld, typesys::dealias(t).layout)?;
+};
+
+fn load_result(
+	bld: *builder,
+	t: *typesys::_type,
+	slot: (ir::temp | void),
+) (u64 | ir::temp | void | error | nomem) = {
+	match (slot) {
+	case let addr: ir::temp =>
+		return load_value(bld, t, addr)?;
+	case void =>
+		return;
+	};
+};
+
+// Větev s hodnotou: uloží ji do slotu a skočí za konstrukci.
+fn lower_valued_branch(
+	bld: *builder,
+	label: str,
+	body: *check::expr,
+	join_label: str,
+	slot: (ir::temp | void),
+	t: *typesys::_type,
+) (void | error | nomem) = {
+	bld.label = label;
+	const value = lower_expr(bld, body)?;
+	if (body.terminates) {
+		return;
+	};
+	match (slot) {
+	case let addr: ir::temp =>
+		store_value(bld, t, value as (u64 | ir::temp), addr)?;
+	case void => void;
+	};
+	close_block(bld, ir::jmp { target = join_label })?;
 };
 
 fn lower_branch(
@@ -1126,6 +1189,123 @@ fn lower_branch(
 	if (!body.terminates) {
 		close_block(bld, ir::jmp { target = join_label })?;
 	};
+};
+
+// Blok, na který míří "yield", má vlastní cíl skoku a slot pro hodnotu.
+fn lower_block(
+	bld: *builder,
+	e: *check::expr,
+	b: check::block,
+) (u64 | ir::temp | void | error | nomem) = {
+	if (!b.has_yield) {
+		for (let item .. b.exprs) {
+			lower_expr(bld, item)?;
+		};
+		return;
+	};
+	const end_label = new_label(bld)?;
+	const slot = result_slot(bld, e.result)?;
+	const outer_label = bld.yield_label;
+	const outer_slot = bld.yield_slot;
+	bld.yield_label = end_label;
+	bld.yield_slot = slot;
+	let reaches_end = true;
+	for (let item .. b.exprs) {
+		lower_expr(bld, item)?;
+		reaches_end = !item.terminates;
+	};
+	bld.yield_label = outer_label;
+	bld.yield_slot = outer_slot;
+	if (reaches_end) {
+		close_block(bld, ir::jmp { target = end_label })?;
+	};
+	bld.label = end_label;
+	return load_result(bld, e.result, slot)?;
+};
+
+fn lower_yield(
+	bld: *builder,
+	y: check::yield_expr,
+) (void | error | nomem) = {
+	match (y.value) {
+	case let v: *check::expr =>
+		const value = lower_expr(bld, v)?;
+		match (bld.yield_slot) {
+		case let addr: ir::temp =>
+			store_value(bld, v.result,
+				value as (u64 | ir::temp), addr)?;
+		case void => void;
+		};
+	case null => void;
+	};
+	close_block(bld, ir::jmp { target = bld.yield_label })?;
+};
+
+// Porovnání hodnoty s každou možností po řadě. Případ "case =>" přijde na
+// řadu, když žádná možnost nesedí; bez něj je to chyba a program skončí.
+fn lower_switch(
+	bld: *builder,
+	t: *typesys::_type,
+	s: check::switch_expr,
+) (u64 | ir::temp | void | error | nomem) = {
+	const value = operand(bld, s.value)?;
+	const class = class_of(s.value.result)?;
+	const unsigned = !is_signed(s.value.result);
+	const slot = result_slot(bld, t)?;
+	const join_label = new_label(bld)?;
+	let labels: []str = [];
+	defer free(labels);
+	let default_label = "";
+	for (let c .. s.cases) {
+		const label = new_label(bld)?;
+		append(labels, label)?;
+		if (c.is_default) {
+			default_label = label;
+		};
+	};
+	let fail_label = "";
+	if (default_label == "") {
+		fail_label = new_label(bld)?;
+		default_label = fail_label;
+	};
+	for (let i = 0z; i < len(s.cases); i += 1) {
+		for (let option .. s.cases[i].options) {
+			const matches = new_temp(bld);
+			const wanted = if (class == ir::class::W)
+				option & 0xffffffffu64 else option;
+			append(bld.insts, ir::compare {
+				dest = matches,
+				operands = class,
+				rel = ir::relation::EQ,
+				left = value,
+				right = wanted,
+			})?;
+			const next = new_label(bld)?;
+			close_block(bld, ir::jnz {
+				cond = matches,
+				if_true = labels[i],
+				if_false = next,
+			})?;
+			bld.label = next;
+		};
+	};
+	close_block(bld, ir::jmp { target = default_label })?;
+	for (let i = 0z; i < len(s.cases); i += 1) {
+		lower_valued_branch(bld, labels[i], s.cases[i].body,
+			join_label, slot, t)?;
+	};
+	if (fail_label != "") {
+		bld.label = fail_label;
+		append(bld.insts, ir::call {
+			symbol = "abort",
+			args = [],
+			result = void,
+			fixed = void,
+		})?;
+		close_block(bld, ir::jmp { target = join_label })?;
+	};
+	bld.label = join_label;
+	return load_result(bld, t, slot)?;
 };
 
 // Bloky: podmínka, tělo, případný krok a pokračování za smyčkou.

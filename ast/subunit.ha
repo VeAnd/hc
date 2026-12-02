@@ -250,6 +250,23 @@ export type for_loop = struct {
 	body: *expr,
 };
 
+// "switch (hodnota) { case a, b => příkazy; case => příkazy; }"
+export type switch_expr = struct {
+	value: *expr,
+	cases: []switch_case,
+};
+
+// Bez možností jde o případ "case =>", který platí pro všechno ostatní.
+export type switch_case = struct {
+	options: []*expr,
+	body: []*expr,
+};
+
+// "yield" nebo "yield hodnota": hodnota nejvnitřnějšího bloku nebo případu
+export type yield_expr = struct {
+	value: nullable *expr,
+};
+
 export type break_stmt = void;
 export type continue_stmt = void;
 
@@ -258,7 +275,8 @@ export type expr = struct {
 	repr: (u64 | bool | name | void_literal | string_literal | binary
 		| typed_literal | rune_literal
 		| block | return_expr | binding | assign | call | if_expr
-		| for_loop | break_stmt | continue_stmt | unary | cast | member
+		| for_loop | break_stmt | continue_stmt | switch_expr | yield_expr
+		| unary | cast | member
 		| struct_literal | array_literal | indexing | len_expr
 		| slicing),
 };

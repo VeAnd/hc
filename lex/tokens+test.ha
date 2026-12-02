@@ -189,3 +189,12 @@ use strings;
 		assert(next(&l)!.kind == want);
 	};
 };
+
+@test fn switch_tokens() void = {
+	let l = init(strings::toutf8("switch case => yield = >"), 0);
+	const expected: [_]kind = [kind::SWITCH, kind::CASE, kind::FAT_ARROW,
+		kind::YIELD, kind::EQUAL, kind::GREATER, kind::EOF];
+	for (let want .. expected) {
+		assert(next(&l)!.kind == want);
+	};
+};

@@ -10,6 +10,23 @@ export type loop_state = struct {
 	has_break: bool,
 };
 
+// Blok nebo případ "switch", na který míří "yield". Hodnota se kontroluje
+// proti expected.
+export type yield_state = struct {
+	expected: *typesys::_type,
+	used: bool,
+	outer: nullable *yield_state,
+};
+
+fn current_return(ctx: *context) (*typesys::_type | nomem) = {
+	match (ctx.ret) {
+	case let t: *typesys::_type =>
+		return t;
+	case null =>
+		return typesys::lookup_invalid(&ctx.store);
+	};
+};
+
 fn check_body(
 	ctx: *context,
 	e: *ast::expr,
@@ -17,7 +34,8 @@ fn check_body(
 ) (*expr | void | nomem) = {
 	match (e.repr) {
 	case let b: ast::block =>
-		const checked = match (check_block(ctx, e.pos, b, result)?) {
+		const checked = match (check_block(ctx, e.pos, b, result,
+				result)?) {
 		case let x: *expr =>
 			yield x;
 		case void =>
@@ -36,20 +54,48 @@ fn check_body(
 	return check_expr(ctx, e, result);
 };
 
+// Blok je hodnotou, kterou mu dají příkazy "yield"; bez nich má hodnotu
+// void. Result je výsledek funkce kvůli "return", expected typ hodnoty bloku.
 fn check_block(
 	ctx: *context,
 	pos: source::pos,
 	b: ast::block,
 	result: *typesys::_type,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	return check_sequence(ctx, pos, b.exprs, result, expected);
+};
+
+// Příkazy bloku nebo případu "switch".
+fn check_sequence(
+	ctx: *context,
+	pos: source::pos,
+	items: []*ast::expr,
+	result: *typesys::_type,
+	expected: *typesys::_type,
 ) (*expr | void | nomem) = {
 	// proměnné deklarované v bloku na jeho konci zaniknou
 	const mark = len(ctx.scope);
 	defer delete(ctx.scope[mark..]);
 
+	if (!fits(void, expected) && !is_storable(expected)
+			&& !(typesys::dealias(expected).repr
+				is typesys::invalid)) {
+		report(ctx, pos, "hodnotu tohoto typu zatím neumím")?;
+		return;
+	};
+	let state = yield_state {
+		expected = expected,
+		used = false,
+		outer = ctx.yields,
+	};
+	ctx.yields = &state;
+	defer ctx.yields = state.outer;
+
 	let exprs: []*expr = [];
 	let terminates = false;
 	let failed = false;
-	for (let item .. b.exprs) {
+	for (let item .. items) {
 		if (terminates) {
 			report(ctx, item.pos, "nedosažitelný kód")?;
 			return;
@@ -65,12 +111,56 @@ fn check_block(
 	if (failed) {
 		return;
 	};
+	// bez "yield" na konci by měl blok hodnotu void
+	if (!terminates && !fits(void, expected)
+			&& !(typesys::dealias(expected).repr
+				is typesys::invalid)) {
+		report(ctx, pos, "blok musí skončit příkazem yield")?;
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		// po "yield" řízení pokračuje za blokem
+		terminates = terminates && !state.used,
+		value = block { exprs = exprs, has_yield = state.used },
+	})?;
+};
+
+fn check_yield(
+	ctx: *context,
+	pos: source::pos,
+	y: ast::yield_expr,
+) (*expr | void | nomem) = {
+	const state = match (ctx.yields) {
+	case let s: *yield_state =>
+		yield s;
+	case null =>
+		report(ctx, pos, "'yield' mimo blok")?;
+		return;
+	};
+	let value: nullable *expr = null;
+	match (y.value) {
+	case let e: *ast::expr =>
+		match (check_expr(ctx, e, state.expected)?) {
+		case let x: *expr =>
+			value = x;
+		case void =>
+			return;
+		};
+	case null =>
+		if (!fits(void, state.expected)) {
+			report(ctx, pos, "chybí hodnota za 'yield'")?;
+			return;
+		};
+	};
+	state.used = true;
 	const t = void_type(ctx)?;
 	return alloc(expr {
 		pos = pos,
 		result = t,
-		terminates = terminates,
-		value = block { exprs = exprs },
+		terminates = true,
+		value = yield_expr { value = value },
 	})?;
 };
 
@@ -87,9 +177,13 @@ fn check_stmt(
 	case let r: ast::return_expr =>
 		yield check_return(ctx, e.pos, r, result)?;
 	case let b: ast::block =>
-		yield check_block(ctx, e.pos, b, result)?;
+		yield check_block(ctx, e.pos, b, result, void_type(ctx)?)?;
 	case let c: ast::if_expr =>
-		yield check_if(ctx, e.pos, c, result)?;
+		yield check_if(ctx, e.pos, c, result, void_type(ctx)?)?;
+	case let s: ast::switch_expr =>
+		yield check_switch(ctx, e.pos, s, result, void_type(ctx)?)?;
+	case let y: ast::yield_expr =>
+		yield check_yield(ctx, e.pos, y)?;
 	case let l: ast::for_loop =>
 		yield check_for(ctx, e.pos, l, result)?;
 	case ast::break_stmt =>
@@ -348,21 +442,46 @@ fn check_return(
 	})?;
 };
 
-// "if" je zatím jen příkaz, hodnotu nevrací.
+// Větev "if" nebo případ "switch": při hodnotě void příkaz, jinak výraz
+// daného typu. Řízení měnící příkazy jsou povolené vždy.
+fn check_branch(
+	ctx: *context,
+	e: *ast::expr,
+	result: *typesys::_type,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	if (fits(void, expected)) {
+		return check_stmt(ctx, e, result);
+	};
+	if (e.repr is ast::return_expr || e.repr is ast::break_stmt
+			|| e.repr is ast::continue_stmt) {
+		return check_stmt(ctx, e, result);
+	};
+	return check_expr(ctx, e, expected);
+};
+
+// "if" s hodnotou typu expected. Bez "else" má hodnotu void.
 fn check_if(
 	ctx: *context,
 	pos: source::pos,
 	c: ast::if_expr,
 	result: *typesys::_type,
+	expected: *typesys::_type,
 ) (*expr | void | nomem) = {
+	if (c.otherwise is null && !fits(void, expected)
+			&& !(typesys::dealias(expected).repr
+				is typesys::invalid)) {
+		report(ctx, pos, "'if' bez 'else' nemá hodnotu")?;
+		return;
+	};
 	// zkontrolovat všechny části, aby se ohlásily všechny chyby
 	const cond = check_condition(ctx, c.cond)?;
-	const then = check_stmt(ctx, c.then, result)?;
+	const then = check_branch(ctx, c.then, result, expected)?;
 	let otherwise: nullable *expr = null;
 	let failed = false;
 	match (c.otherwise) {
 	case let e: *ast::expr =>
-		match (check_stmt(ctx, e, result)?) {
+		match (check_branch(ctx, e, result, expected)?) {
 		case let x: *expr =>
 			otherwise = x;
 		case void =>
@@ -392,16 +511,118 @@ fn check_if(
 	case null =>
 		yield false;
 	};
-	const t = void_type(ctx)?;
 	return alloc(expr {
 		pos = pos,
-		result = t,
+		result = expected,
 		terminates = terminates,
 		value = if_expr {
 			cond = checked_cond,
 			then = checked_then,
 			otherwise = otherwise,
 		},
+	})?;
+};
+
+// "switch" nad celým číslem, bool nebo rune. Hodnoty případů musí být
+// konstanty a každá hodnota musí být vybrána právě jedním případem.
+fn check_switch(
+	ctx: *context,
+	pos: source::pos,
+	s: ast::switch_expr,
+	result: *typesys::_type,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	const t = match (infer_initializer(ctx, s.value)?) {
+	case let t: *typesys::_type =>
+		yield t;
+	case void =>
+		report(ctx, s.value.pos, "typ hodnoty ve 'switch' nelze odvodit")?;
+		return;
+	};
+	if (!is_integer(t) && !is_bool(t) && !is_rune(t)) {
+		report(ctx, s.value.pos,
+			"'switch' zatím jen nad celým číslem, bool a rune")?;
+		return;
+	};
+	const value = check_expr(ctx, s.value, t)?;
+	let failed = value is void;
+
+	let cases: []switch_case = [];
+	let seen: []u64 = [];
+	defer free(seen);
+	let has_default = false;
+	let all_terminate = true;
+	let any_reaches = false;
+	for (let c .. s.cases) {
+		let options: []u64 = [];
+		for (let o .. c.options) {
+			const checked = match (check_expr(ctx, o, t)?) {
+			case let x: *expr =>
+				yield x;
+			case void =>
+				failed = true;
+				continue;
+			};
+			const v = match (constant_value(checked)) {
+			case let v: u64 =>
+				yield v;
+			case void =>
+				report(ctx, o.pos, "hodnota případu není konstantní")?;
+				failed = true;
+				continue;
+			};
+			for (let old .. seen) {
+				if (old == v) {
+					report(ctx, o.pos,
+						"hodnota se ve 'switch' opakuje")?;
+					failed = true;
+					break;
+				};
+			};
+			append(seen, v)?;
+			append(options, v)?;
+		};
+		const is_default = len(c.options) == 0;
+		if (is_default) {
+			if (has_default) {
+				report(ctx, pos, "'switch' má více případů 'case =>'")?;
+				failed = true;
+			};
+			has_default = true;
+		};
+		match (check_sequence(ctx, pos, c.body, result, expected)?) {
+		case let body: *expr =>
+			if (!body.terminates) {
+				all_terminate = false;
+			};
+			append(cases, switch_case {
+				options = options,
+				is_default = is_default,
+				body = body,
+			})?;
+		case void =>
+			failed = true;
+		};
+	};
+	const checked_value = match (value) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	if (failed) {
+		return;
+	};
+	// bool je vyčerpán dvěma hodnotami, jinak je nutné "case =>"
+	if (!has_default && !(is_bool(t) && len(seen) == 2)) {
+		report(ctx, pos, "'switch' není vyčerpávající, chybí 'case =>'")?;
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		terminates = all_terminate && len(cases) > 0,
+		value = switch_expr { value = checked_value, cases = cases },
 	})?;
 };
 

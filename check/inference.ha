@@ -43,6 +43,10 @@ fn infer_initializer(
 		return infer_array(ctx, a);
 	case => void;
 	};
+	if (e.repr is ast::if_expr || e.repr is ast::switch_expr
+			|| e.repr is ast::block) {
+		return infer_branches(ctx, e);
+	};
 	match (infer(ctx, e)?) {
 	case let t: *typesys::_type =>
 		return t;
@@ -217,4 +221,121 @@ fn flexible_binary(op: ast::binop, a: i64, b: i64) (flexible | void) = {
 		return; // porovnání a logické operace dávají bool
 	};
 	return flexible { value = v, big = false };
+};
+
+// "if", "switch" nebo blok jako inicializátor: typ má první hodnota, která
+// ho má; jsou-li všechny z čísel bez přípony, vybere se typ pro všechny.
+// Hodnoty závislé na proměnných deklarovaných uvnitř bloku odvodit nelze.
+fn infer_branches(
+	ctx: *context,
+	e: *ast::expr,
+) (*typesys::_type | void | nomem) = {
+	let leaves: []*ast::expr = [];
+	defer free(leaves);
+	collect_values(e, &leaves)?;
+	let found: nullable *typesys::_type = null;
+	let numbers: []flexible = [];
+	defer free(numbers);
+	for (let leaf .. leaves) {
+		match (infer(ctx, leaf)?) {
+		case let t: *typesys::_type =>
+			if (found == null) {
+				found = t;
+			};
+		case void =>
+			match (flexible_value(ctx, leaf)?) {
+			case let f: flexible =>
+				append(numbers, f)?;
+			case void =>
+				return;
+			};
+		};
+	};
+	match (found) {
+	case let t: *typesys::_type =>
+		return t;
+	case null =>
+		if (len(numbers) == 0) {
+			return;
+		};
+		return default_integer(ctx, numbers)?;
+	};
+};
+
+// Výrazy, které dávají hodnotu: větve "if", hodnoty "yield" a poslední
+// výrazy nezávorkových těl. "return", "break" a "continue" hodnotu nemají.
+fn collect_values(
+	e: *ast::expr,
+	out: *[]*ast::expr,
+) (void | nomem) = {
+	match (e.repr) {
+	case let i: ast::if_expr =>
+		collect_values(i.then, out)?;
+		match (i.otherwise) {
+		case let o: *ast::expr =>
+			collect_values(o, out)?;
+		case null => void;
+		};
+	case let b: ast::block =>
+		collect_yields(b.exprs, out)?;
+	case let s: ast::switch_expr =>
+		for (let c .. s.cases) {
+			collect_yields(c.body, out)?;
+		};
+	case let y: ast::yield_expr =>
+		match (y.value) {
+		case let v: *ast::expr =>
+			append(out, v)?;
+		case null => void;
+		};
+	case =>
+		if (e.repr is ast::return_expr || e.repr is ast::break_stmt
+				|| e.repr is ast::continue_stmt) {
+			return;
+		};
+		append(out, e)?;
+	};
+};
+
+fn collect_yields(
+	items: []*ast::expr,
+	out: *[]*ast::expr,
+) (void | nomem) = {
+	for (let item .. items) {
+		match (item.repr) {
+		case let y: ast::yield_expr =>
+			match (y.value) {
+			case let v: *ast::expr =>
+				append(out, v)?;
+			case null => void;
+			};
+		case let i: ast::if_expr =>
+			// "if (c) yield 1;" míří na obklopující blok
+			collect_yield_branch(i.then, out)?;
+			match (i.otherwise) {
+			case let o: *ast::expr =>
+				collect_yield_branch(o, out)?;
+			case null => void;
+			};
+		case => void;
+		};
+	};
+};
+
+fn collect_yield_branch(
+	e: *ast::expr,
+	out: *[]*ast::expr,
+) (void | nomem) = {
+	match (e.repr) {
+	case ast::yield_expr =>
+		collect_values(e, out)?;
+	case let i: ast::if_expr =>
+		collect_yield_branch(i.then, out)?;
+		match (i.otherwise) {
+		case let o: *ast::expr =>
+			collect_yield_branch(o, out)?;
+		case null => void;
+		};
+	case => void;
+	};
 };

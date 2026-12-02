@@ -3,6 +3,7 @@ use source;
 export type kind = enum {
 	// klíčová slova
 	BREAK,
+	CASE,
 	CONST,
 	CONTINUE,
 	DEF,
@@ -16,9 +17,11 @@ export type kind = enum {
 	LET,
 	RETURN,
 	STRUCT,
+	SWITCH,
 	TRUE,
 	TYPE,
 	USE,
+	YIELD,
 	// atributy
 	ATTR_SYMBOL, // @symbol
 	// interpunkce
@@ -38,6 +41,7 @@ export type kind = enum {
 	ELLIPSIS, // ...
 	EQUAL, // =
 	EQUAL_EQUAL, // ==
+	FAT_ARROW, // =>
 	EXCLAMATION, // !
 	GREATER, // >
 	GREATER_EQUAL, // >=

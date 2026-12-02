@@ -58,7 +58,10 @@ export fn next(l: *lexer) (token | error) = {
 	case '.' =>
 		yield dots(l);
 	case '=' =>
-		yield follow(l, '=', kind::EQUAL_EQUAL, kind::EQUAL);
+		yield if (peek(l) == '>') {
+			advance(l);
+			yield kind::FAT_ARROW;
+		} else follow(l, '=', kind::EQUAL_EQUAL, kind::EQUAL);
 	case '<' =>
 		yield angle(l, '<', kind::LESS_LESS, kind::LESS_LESS_EQUAL,
 			kind::LESS, kind::LESS_EQUAL);
@@ -275,6 +278,8 @@ fn keyword(word: str) kind = {
 	return switch (word) {
 	case "break" =>
 		yield kind::BREAK;
+	case "case" =>
+		yield kind::CASE;
 	case "const" =>
 		yield kind::CONST;
 	case "continue" =>
@@ -301,12 +306,16 @@ fn keyword(word: str) kind = {
 		yield kind::RETURN;
 	case "struct" =>
 		yield kind::STRUCT;
+	case "switch" =>
+		yield kind::SWITCH;
 	case "true" =>
 		yield kind::TRUE;
 	case "type" =>
 		yield kind::TYPE;
 	case "use" =>
 		yield kind::USE;
+	case "yield" =>
+		yield kind::YIELD;
 	case =>
 		yield kind::IDENT;
 	};

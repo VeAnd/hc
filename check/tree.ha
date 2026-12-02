@@ -115,6 +115,25 @@ export type struct_literal = struct {
 
 export type block = struct {
 	exprs: []*expr,
+	has_yield: bool, // nějaký "yield" míří na tento blok
+};
+
+// "yield hodnota": ukončí nejvnitřnější blok nebo případ a dá mu hodnotu.
+export type yield_expr = struct {
+	value: nullable *expr,
+};
+
+// Případ "switch". Bez možností (is_default) platí pro všechny hodnoty,
+// které nevybral jiný případ. Tělo je blok.
+export type switch_case = struct {
+	options: []u64,
+	is_default: bool,
+	body: *expr,
+};
+
+export type switch_expr = struct {
+	value: *expr,
+	cases: []switch_case,
 };
 
 export type return_expr = struct {
@@ -164,6 +183,7 @@ export type expr = struct {
 	result: *typesys::_type,
 	terminates: bool, // řízení se za tento výraz nedostane
 	value: (u64 | bool | void | binary | block | return_expr | binding
+		| yield_expr | switch_expr
 		| assign | access | call | if_expr | for_loop | break_stmt
 		| continue_stmt | unary | address | deref | indirect_assign
 		| cast | field_address | struct_literal | element_address
@@ -229,6 +249,8 @@ fn check_func(
 	};
 
 	let body: nullable *expr = null;
+	ctx.ret = result;
+	defer ctx.ret = null;
 	match (f.body) {
 	case let e: *ast::expr =>
 		match (check_body(ctx, e, result)?) {
@@ -298,6 +320,12 @@ fn check_expr(
 		yield check_unary(ctx, e.pos, u, expected)?;
 	case let c: ast::cast =>
 		yield check_cast(ctx, e.pos, c, expected)?;
+	case let b: ast::block =>
+		yield check_block(ctx, e.pos, b, current_return(ctx)?, expected)?;
+	case let c: ast::if_expr =>
+		yield check_if(ctx, e.pos, c, current_return(ctx)?, expected)?;
+	case let s: ast::switch_expr =>
+		yield check_switch(ctx, e.pos, s, current_return(ctx)?, expected)?;
 	case let c: ast::call =>
 		yield check_call_value(ctx, e.pos, c, expected)?;
 	case let m: ast::member =>
