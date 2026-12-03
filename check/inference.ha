@@ -41,6 +41,8 @@ fn infer_initializer(
 	match (e.repr) {
 	case let a: ast::array_literal =>
 		return infer_array(ctx, a);
+	case let t: ast::tuple_literal =>
+		return infer_tuple(ctx, t);
 	case => void;
 	};
 	if (e.repr is ast::if_expr || e.repr is ast::switch_expr

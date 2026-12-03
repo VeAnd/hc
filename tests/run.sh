@@ -174,6 +174,7 @@ run promote 42
 run expand 42
 run labels 42
 run nullable 42
+run tuples 42
 modules modules 42
 modules wildcard 42
 built build-modules 42 tests/modules.hc tests/wrap.c
@@ -207,6 +208,7 @@ reject promoteerr
 reject expanderr
 reject labelserr
 reject nullableerr
+reject tupleserr
 
 if [ "$failed" -ne 0 ]; then
 	echo "neprošlo: $failed"

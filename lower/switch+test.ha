@@ -33,3 +33,16 @@ fn count_jnz(src: str) size = {
 	};
 	assert(stores == 4);
 };
+
+@test fn tuple_is_stored_by_offset() void = {
+	const out = compile("fn f() (int, u8, u64) = (1, 2u8, 3u64);");
+	let stores = 0z;
+	for (let b .. out.funcs[0].blocks) {
+		for (let i .. b.insts) {
+			if (i is ir::store) {
+				stores += 1;
+			};
+		};
+	};
+	assert(stores == 3);
+};

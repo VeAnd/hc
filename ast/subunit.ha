@@ -86,7 +86,7 @@ export type func_type = struct {
 export type _type = struct {
 	pos: source::pos,
 	repr: (builtin | name | pointer | struct_type | func_type
-		| array_type | slice_type),
+		| array_type | slice_type | tuple_type),
 };
 
 export type void_literal = void;
@@ -180,6 +180,24 @@ export type type_assert = struct {
 export type cast = struct {
 	operand: *expr,
 	_type: *_type,
+};
+
+// "(T1, T2, ...)"
+export type tuple_type = struct {
+	items: []*_type,
+};
+
+// "(a, b, ...)" s alespoň dvěma hodnotami
+export type tuple_literal = struct {
+	items: []*expr,
+};
+
+// "let (a, b) = hodnota"; jméno "_" hodnotu zahodí
+export type unpack_binding = struct {
+	names: []str,
+	is_const: bool,
+	_type: nullable *_type,
+	init: *expr,
 };
 
 // "object.name"
@@ -310,6 +328,7 @@ export type expr = struct {
 		| block | return_expr | binding | assign | call | if_expr
 		| for_loop | break_stmt | continue_stmt | switch_expr | yield_expr
 		| defer_expr | null_literal | type_test | type_assert
+		| tuple_literal | unpack_binding
 		| unary | cast | member
 		| struct_literal | array_literal | indexing | len_expr
 		| slicing),

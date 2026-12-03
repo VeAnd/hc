@@ -52,3 +52,13 @@ fn body_of(src: str) []*ast::expr = {
 	assert((items[2].repr as ast::type_test)._type is *ast::_type);
 	assert(items[3].repr is ast::type_assert);
 };
+
+@test fn tuple_forms() void = {
+	const items = body_of("fn f() void = { let t: (int, str) = (1, \"a\"); t.0; let (a, _) = t; };");
+	const b = items[0].repr as ast::binding;
+	assert((b._type as *ast::_type).repr is ast::tuple_type);
+	assert(len((b.init.repr as ast::tuple_literal).items) == 2);
+	assert((items[1].repr as ast::member).name == "0");
+	const u = items[2].repr as ast::unpack_binding;
+	assert(len(u.names) == 2 && u.names[1] == "_");
+};

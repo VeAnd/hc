@@ -349,6 +349,26 @@ fn type_ref(p: *parser) (*ast::_type | lex::error | nomem) = {
 	if (p.tok.kind == lex::kind::LBRACKET) {
 		return array_type(p);
 	};
+	if (accept(p, lex::kind::LPAREN)?) {
+		let items: []*ast::_type = [];
+		for (true) {
+			append(items, type_ref(p)?)?;
+			if (!accept(p, lex::kind::COMMA)?) {
+				break;
+			};
+			if (p.tok.kind == lex::kind::RPAREN) {
+				break;
+			};
+		};
+		want(p, lex::kind::RPAREN, "očekávána ')'")?;
+		if (len(items) < 2) {
+			return fail(p, "n-tice má aspoň dva prvky");
+		};
+		return alloc(ast::_type {
+			pos = pos,
+			repr = ast::tuple_type { items = items },
+		})?;
+	};
 	const maybe_null = accept(p, lex::kind::NULLABLE)?;
 	if (maybe_null) {
 		want(p, lex::kind::STAR, "očekávána '*' za 'nullable'")?;
@@ -711,7 +731,9 @@ fn postfix(p: *parser) (ast::expr | lex::error | nomem) = {
 			result = subscript(p, pos, result)?;
 		case lex::kind::DOT =>
 			const pos = advance(p)?.pos;
-			const field = simple_name(p, "očekáváno jméno pole")?;
+			const field = if (p.tok.kind == lex::kind::NUMBER)
+				advance(p)?
+			else simple_name(p, "očekáváno jméno pole")?;
 			const object = alloc(result)?;
 			result = ast::expr {
 				pos = pos,
@@ -852,6 +874,24 @@ fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	};
 	if (accept(p, lex::kind::LPAREN)?) {
 		const inner = expr(p)?;
+		if (p.tok.kind == lex::kind::COMMA) {
+			// "(a, b, ...)": n-tice
+			let items: []*ast::expr = alloc([alloc(inner)?])?;
+			for (accept(p, lex::kind::COMMA)?) {
+				if (p.tok.kind == lex::kind::RPAREN) {
+					break;
+				};
+				append(items, alloc(expr(p)?)?)?;
+			};
+			want(p, lex::kind::RPAREN, "očekávána ')'")?;
+			if (len(items) < 2) {
+				return fail(p, "n-tice má aspoň dvě hodnoty");
+			};
+			return ast::expr {
+				pos = pos,
+				repr = ast::tuple_literal { items = items },
+			};
+		};
 		want(p, lex::kind::RPAREN, "očekávána ')'")?;
 		return inner;
 	};
@@ -1219,6 +1259,34 @@ fn statement(p: *parser) (ast::expr | lex::error | nomem) = {
 fn local_binding(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	const is_const = advance(p)?.kind == lex::kind::CONST;
+	if (accept(p, lex::kind::LPAREN)?) {
+		let names: []str = [];
+		for (true) {
+			append(names, simple_name(p, "očekáváno jméno proměnné")?.text)?;
+			if (!accept(p, lex::kind::COMMA)?) {
+				break;
+			};
+			if (p.tok.kind == lex::kind::RPAREN) {
+				break;
+			};
+		};
+		want(p, lex::kind::RPAREN, "očekávána ')'")?;
+		if (len(names) < 2) {
+			return fail(p, "rozbalení n-tice vyžaduje aspoň dvě jména");
+		};
+		const t = opt_type(p)?;
+		want(p, lex::kind::EQUAL, "očekáváno '='")?;
+		const value = alloc(expr(p)?)?;
+		return ast::expr {
+			pos = pos,
+			repr = ast::unpack_binding {
+				names = names,
+				is_const = is_const,
+				_type = t,
+				init = value,
+			},
+		};
+	};
 	const var_name = simple_name(p, "očekáváno jméno proměnné")?;
 	const t = opt_type(p)?;
 	want(p, lex::kind::EQUAL, "očekáváno '='")?;

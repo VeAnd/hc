@@ -202,6 +202,8 @@ fn check_stmt(
 	return match (e.repr) {
 	case let b: ast::binding =>
 		yield check_binding(ctx, e.pos, b)?;
+	case let u: ast::unpack_binding =>
+		yield check_unpack(ctx, e.pos, u)?;
 	case let a: ast::assign =>
 		yield check_assign(ctx, e.pos, a)?;
 	case let r: ast::return_expr =>

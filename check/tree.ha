@@ -384,6 +384,8 @@ fn check_expr(
 		yield check_unary(ctx, e.pos, u, expected)?;
 	case let c: ast::cast =>
 		yield check_cast(ctx, e.pos, c, expected)?;
+	case let t: ast::tuple_literal =>
+		yield check_tuple_literal(ctx, e.pos, t, expected)?;
 	case ast::null_literal =>
 		yield check_null(ctx, e.pos, expected)?;
 	case let t: ast::type_test =>
@@ -940,6 +942,8 @@ fn infer(
 		return infer_call(ctx, c);
 	case let c: ast::cast =>
 		return infer_type(ctx, c._type);
+	case let t: ast::tuple_literal =>
+		return infer_tuple(ctx, t);
 	case ast::type_test =>
 		return typesys::lookup_builtin(&ctx.store, ast::builtin::BOOL)?;
 	case let a: ast::type_assert =>
