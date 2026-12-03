@@ -7,9 +7,9 @@ use strings;
 	const u = subunit(&p)!;
 	const d = u.decls[0].decl as ast::decl_type;
 	const outer = d._type.repr as ast::array_type;
-	assert(outer.length.repr as u64 == 2);
+	assert((outer.length as *ast::expr).repr as u64 == 2);
 	const inner = outer.elem.repr as ast::array_type;
-	assert(inner.length.repr as u64 == 3);
+	assert((inner.length as *ast::expr).repr as u64 == 3);
 	assert(inner.elem.repr is ast::pointer);
 };
 

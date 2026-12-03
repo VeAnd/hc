@@ -28,3 +28,17 @@ fn body_of(src: str) []*ast::expr = {
 	assert((items[0].repr as ast::array_literal).expand);
 	assert(!(items[1].repr as ast::array_literal).expand);
 };
+
+@test fn labeled_forms() void = {
+	const items = body_of("fn f() void = { :a { yield :a, 1; }; switch :s (1) { case => yield :s; }; let x: [_]int = [1]; };");
+	const b = items[0].repr as ast::block;
+	assert(b.label == "a");
+	const y = b.exprs[0].repr as ast::yield_expr;
+	assert(y.label == "a" && y.value is *ast::expr);
+	const s = items[1].repr as ast::switch_expr;
+	assert(s.label == "s");
+	assert((s.cases[0].body[0].repr as ast::yield_expr).value is null);
+	const bind = items[2].repr as ast::binding;
+	const t = (bind._type as *ast::_type).repr as ast::array_type;
+	assert(t.length is null);
+};

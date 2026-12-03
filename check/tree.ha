@@ -117,10 +117,12 @@ export type struct_literal = struct {
 export type block = struct {
 	exprs: []*expr,
 	has_yield: bool, // nějaký "yield" míří na tento blok
+	id: size, // číslo, kterým na blok míří yield_expr
 };
 
 // "yield hodnota": ukončí nejvnitřnější blok nebo případ a dá mu hodnotu.
 export type yield_expr = struct {
+	target: size, // id bloku, ze kterého se vychází
 	value: nullable *expr,
 };
 
@@ -128,6 +130,7 @@ export type yield_expr = struct {
 // které nevybral jiný případ. Tělo je blok.
 export type switch_case = struct {
 	options: []u64,
+	texts: []*expr, // možnosti ve 'switch' nad řetězcem (string_constant)
 	is_default: bool,
 	body: *expr,
 };

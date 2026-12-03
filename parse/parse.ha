@@ -371,6 +371,15 @@ fn array_type(p: *parser) (*ast::_type | lex::error | nomem) = {
 			repr = ast::slice_type { elem = elem },
 		})?;
 	};
+	if (p.tok.kind == lex::kind::IDENT && p.tok.text == "_") {
+		advance(p)?;
+		want(p, lex::kind::RBRACKET, "očekávána ']'")?;
+		const elem = type_ref(p)?;
+		return alloc(ast::_type {
+			pos = pos,
+			repr = ast::array_type { length = null, elem = elem },
+		})?;
+	};
 	const length = alloc(expr(p)?)?;
 	want(p, lex::kind::RBRACKET, "očekávána ']'")?;
 	const elem = type_ref(p)?;
@@ -792,6 +801,11 @@ fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	if (p.tok.kind == lex::kind::LBRACE) {
 		return block(p);
 	};
+	if (p.tok.kind == lex::kind::COLON) {
+		// ":návěští { ... }"
+		const label = optional_label(p)?;
+		return block_labeled(p, label);
+	};
 	if (p.tok.kind == lex::kind::IF) {
 		return conditional(p);
 	};
@@ -955,7 +969,12 @@ fn len_expr(p: *parser) (ast::expr | lex::error | nomem) = {
 };
 
 // "{ příkaz; příkaz; }"
-fn block(p: *parser) (ast::expr | lex::error | nomem) = {
+fn block(p: *parser) (ast::expr | lex::error | nomem) = block_labeled(p, "");
+
+fn block_labeled(
+	p: *parser,
+	label: str,
+) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	want(p, lex::kind::LBRACE, "očekávána '{'")?;
 	let exprs: []*ast::expr = [];
@@ -967,7 +986,7 @@ fn block(p: *parser) (ast::expr | lex::error | nomem) = {
 			break;
 		};
 	};
-	return ast::expr { pos = pos, repr = ast::block { exprs = exprs } };
+	return ast::expr { pos = pos, repr = ast::block { label = label, exprs = exprs } };
 };
 
 // "if (podmínka) větev" s volitelným "else větev"
@@ -1027,6 +1046,7 @@ fn loop_expr(p: *parser) (ast::expr | lex::error | nomem) = {
 fn switch_expr(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	want(p, lex::kind::SWITCH, "očekáváno 'switch'")?;
+	const label = optional_label(p)?;
 	want(p, lex::kind::LPAREN, "očekávána '('")?;
 	const value = alloc(expr(p)?)?;
 	want(p, lex::kind::RPAREN, "očekávána ')'")?;
@@ -1056,7 +1076,11 @@ fn switch_expr(p: *parser) (ast::expr | lex::error | nomem) = {
 	want(p, lex::kind::RBRACE, "očekávána '}' nebo 'case'")?;
 	return ast::expr {
 		pos = pos,
-		repr = ast::switch_expr { value = value, cases = cases },
+		repr = ast::switch_expr {
+			label = label,
+			value = value,
+			cases = cases,
+		},
 	};
 };
 
@@ -1106,15 +1130,21 @@ fn statement(p: *parser) (ast::expr | lex::error | nomem) = {
 		};
 	case lex::kind::YIELD =>
 		const pos = advance(p)?.pos;
+		const label = optional_label(p)?;
 		let value: nullable *ast::expr = null;
-		if (p.tok.kind != lex::kind::SEMICOLON
+		if (label != "") {
+			// "yield :návěští, hodnota" nebo "yield :návěští"
+			if (accept(p, lex::kind::COMMA)?) {
+				value = alloc(expr(p)?)?;
+			};
+		} else if (p.tok.kind != lex::kind::SEMICOLON
 				&& p.tok.kind != lex::kind::RBRACE
 				&& p.tok.kind != lex::kind::CASE) {
 			value = alloc(expr(p)?)?;
 		};
 		return ast::expr {
 			pos = pos,
-			repr = ast::yield_expr { value = value },
+			repr = ast::yield_expr { label = label, value = value },
 		};
 	case => void;
 	};

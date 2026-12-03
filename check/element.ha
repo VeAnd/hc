@@ -11,7 +11,15 @@ fn walk_array(
 	a: ast::array_type,
 ) (*typesys::_type | nomem) = {
 	const elem = walk_type(ctx, a.elem, false)?;
-	const count = match (array_length(ctx, a.length)?) {
+	const length = match (a.length) {
+	case let l: *ast::expr =>
+		yield l;
+	case null =>
+		report(ctx, a.elem.pos,
+			"délku '_' lze použít jen s literálem pole v deklaraci")?;
+		return typesys::lookup_invalid(&ctx.store);
+	};
+	const count = match (array_length(ctx, length)?) {
 	case let n: u64 =>
 		yield n;
 	case void =>
@@ -28,10 +36,44 @@ fn walk_array(
 		return typesys::lookup_invalid(&ctx.store);
 	};
 	if (count > ARRAY_LIMIT / (elem.layout.bytes: u64)) {
-		report(ctx, a.length.pos, "pole je příliš velké")?;
+		report(ctx, length.pos, "pole je příliš velké")?;
 		return typesys::lookup_invalid(&ctx.store);
 	};
 	return typesys::lookup_array(&ctx.store, elem, count: size);
+};
+
+// Zapsaný typ "[_]T" se u deklarace s literálem pole změní na "[N]T", kde N
+// je počet prvků literálu. Jiné typy se nemění.
+fn resolve_unsized(
+	written: *ast::_type,
+	init: *ast::expr,
+) (*ast::_type | nomem) = {
+	const a = match (written.repr) {
+	case let a: ast::array_type =>
+		yield a;
+	case =>
+		return written;
+	};
+	if (a.length != null) {
+		return written;
+	};
+	const l = match (init.repr) {
+	case let l: ast::array_literal =>
+		yield l;
+	case =>
+		return written; // chybu ohlásí walk_array
+	};
+	if (l.expand) {
+		return written;
+	};
+	const count = alloc(ast::expr {
+		pos = written.pos,
+		repr = len(l.items): u64,
+	})?;
+	return alloc(ast::_type {
+		pos = written.pos,
+		repr = ast::array_type { length = count, elem = a.elem },
+	})?;
 };
 
 // Délka pole: kladný celočíselný konstantní výraz.

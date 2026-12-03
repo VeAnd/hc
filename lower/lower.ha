@@ -30,9 +30,7 @@ type builder = struct {
 	slots: []slot,
 	loops: []loop_target, // rozpracované smyčky, vnitřní na konci
 	scopes: []scope, // rozpracované bloky, vnitřní na konci
-	yield_label: str, // cíl "yield" v nejvnitřnějším bloku
-	yield_slot: (ir::temp | void), // kam se ukládá jeho hodnota
-	yield_scopes: size, // počet rozsahů mimo nejvnitřnější blok s "yield"
+	yields: []yield_target, // rozpracované bloky, na které míří "yield"
 	is_main: bool, // překládáme funkci "main"
 };
 
@@ -81,9 +79,7 @@ export fn program(
 			slots = [],
 			loops = [],
 			scopes = [],
-			yield_label = "",
-			yield_slot = void,
-			yield_scopes = 0,
+			yields = [],
 			is_main = is_main,
 		};
 		const params = lower_params(&bld, f.params)?;
@@ -484,6 +480,27 @@ fn lower_string_compare(
 ) (ir::temp | error | nomem) = {
 	const left = pointer_operand(bld, b.left)?;
 	const right = pointer_operand(bld, b.right)?;
+	const result = string_equal(bld, left, right)?;
+	if (b.op == ast::binop::EQ) {
+		return result;
+	};
+	const negated = new_temp(bld);
+	append(bld.insts, ir::compare {
+		dest = negated,
+		operands = ir::class::W,
+		rel = ir::relation::EQ,
+		left = result,
+		right = 0u64,
+	})?;
+	return negated;
+};
+
+// Rovnají se řetězce na adresách left a right? Výsledek je 0 nebo 1.
+fn string_equal(
+	bld: *builder,
+	left: ir::temp,
+	right: ir::temp,
+) (ir::temp | error | nomem) = {
 	// oba řetězce se čtou až po vyhodnocení obou stran
 	const length = load_word(bld, left, typesys::SLICE_LENGTH)?;
 	const other = load_word(bld, right, typesys::SLICE_LENGTH)?;
@@ -555,18 +572,7 @@ fn lower_string_compare(
 		signed = false,
 		addr = equal,
 	})?;
-	if (b.op == ast::binop::EQ) {
-		return result;
-	};
-	const negated = new_temp(bld);
-	append(bld.insts, ir::compare {
-		dest = negated,
-		operands = ir::class::W,
-		rel = ir::relation::EQ,
-		left = result,
-		right = 0u64,
-	})?;
-	return negated;
+	return result;
 };
 
 // Adresa posunutá o off bajtů.
@@ -1216,16 +1222,14 @@ fn lower_block(
 	};
 	const end_label = new_label(bld)?;
 	const slot = result_slot(bld, e.result)?;
-	const outer_label = bld.yield_label;
-	const outer_slot = bld.yield_slot;
-	const outer_scopes = bld.yield_scopes;
-	bld.yield_label = end_label;
-	bld.yield_slot = slot;
-	bld.yield_scopes = len(bld.scopes);
+	append(bld.yields, yield_target {
+		id = b.id,
+		label = end_label,
+		slot = slot,
+		scopes = len(bld.scopes),
+	})?;
 	const reaches_end = lower_scope(bld, b.exprs)?;
-	bld.yield_label = outer_label;
-	bld.yield_slot = outer_slot;
-	bld.yield_scopes = outer_scopes;
+	delete(bld.yields[len(bld.yields) - 1]);
 	if (reaches_end) {
 		close_block(bld, ir::jmp { target = end_label })?;
 	};
@@ -1237,10 +1241,17 @@ fn lower_yield(
 	bld: *builder,
 	y: check::yield_expr,
 ) (void | error | nomem) = {
+	let target = bld.yields[len(bld.yields) - 1];
+	for (let i = len(bld.yields); i > 0; i -= 1) {
+		if (bld.yields[i - 1].id == y.target) {
+			target = bld.yields[i - 1];
+			break;
+		};
+	};
 	match (y.value) {
 	case let v: *check::expr =>
 		const value = lower_expr(bld, v)?;
-		match (bld.yield_slot) {
+		match (target.slot) {
 		case let addr: ir::temp =>
 			store_value(bld, v.result,
 				value as (u64 | ir::temp), addr)?;
@@ -1248,8 +1259,17 @@ fn lower_yield(
 		};
 	case null => void;
 	};
-	run_defers(bld, bld.yield_scopes)?;
-	close_block(bld, ir::jmp { target = bld.yield_label })?;
+	run_defers(bld, target.scopes)?;
+	close_block(bld, ir::jmp { target = target.label })?;
+};
+
+// Cíl "yield": id bloku, jeho koncové návěští, slot pro hodnotu a počet
+// rozsahů, které platily před blokem.
+type yield_target = struct {
+	id: size,
+	label: str,
+	slot: (ir::temp | void),
+	scopes: size,
 };
 
 // Odložené výrazy jednoho bloku; patří jim rozsah, dokud blok neskončí.
@@ -1314,8 +1334,8 @@ fn lower_switch(
 	s: check::switch_expr,
 ) (u64 | ir::temp | void | error | nomem) = {
 	const value = operand(bld, s.value)?;
-	const class = class_of(s.value.result)?;
-	const unsigned = !is_signed(s.value.result);
+	const text = is_string(s.value.result);
+	const class = if (text) ir::class::L else class_of(s.value.result)?;
 	const slot = result_slot(bld, t)?;
 	const join_label = new_label(bld)?;
 	let labels: []str = [];
@@ -1334,6 +1354,17 @@ fn lower_switch(
 		default_label = fail_label;
 	};
 	for (let i = 0z; i < len(s.cases); i += 1) {
+		for (let option .. s.cases[i].texts) {
+			const matches = string_equal(bld, value as ir::temp,
+				pointer_operand(bld, option)?)?;
+			const next = new_label(bld)?;
+			close_block(bld, ir::jnz {
+				cond = matches,
+				if_true = labels[i],
+				if_false = next,
+			})?;
+			bld.label = next;
+		};
 		for (let option .. s.cases[i].options) {
 			const matches = new_temp(bld);
 			const wanted = if (class == ir::class::W)

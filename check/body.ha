@@ -15,6 +15,8 @@ export type loop_state = struct {
 // Blok nebo případ "switch", na který míří "yield". Hodnota se kontroluje
 // proti expected.
 export type yield_state = struct {
+	id: size,
+	label: str,
 	expected: *typesys::_type,
 	used: bool,
 	outer: nullable *yield_state,
@@ -65,7 +67,7 @@ fn check_block(
 	result: *typesys::_type,
 	expected: *typesys::_type,
 ) (*expr | void | nomem) = {
-	return check_sequence(ctx, pos, b.exprs, result, expected);
+	return check_sequence(ctx, pos, b.exprs, b.label, result, expected);
 };
 
 // Příkazy bloku nebo případu "switch".
@@ -73,6 +75,7 @@ fn check_sequence(
 	ctx: *context,
 	pos: source::pos,
 	items: []*ast::expr,
+	label: str,
 	result: *typesys::_type,
 	expected: *typesys::_type,
 ) (*expr | void | nomem) = {
@@ -86,7 +89,10 @@ fn check_sequence(
 		report(ctx, pos, "hodnotu tohoto typu zatím neumím")?;
 		return;
 	};
+	ctx.yield_ids += 1;
 	let state = yield_state {
+		id = ctx.yield_ids,
+		label = label,
 		expected = expected,
 		used = false,
 		outer = ctx.yields,
@@ -131,7 +137,11 @@ fn check_sequence(
 		result = expected,
 		// po "yield" řízení pokračuje za blokem
 		terminates = terminates && !state.used,
-		value = block { exprs = exprs, has_yield = state.used },
+		value = block {
+			exprs = exprs,
+			has_yield = state.used,
+			id = state.id,
+		},
 	})?;
 };
 
@@ -140,11 +150,23 @@ fn check_yield(
 	pos: source::pos,
 	y: ast::yield_expr,
 ) (*expr | void | nomem) = {
-	const state = match (ctx.yields) {
+	// bez návěští míří yield na nejbližší blok, jinak na ten s návěštím
+	let found = ctx.yields;
+	if (y.label != "") {
+		for (found != null) {
+			if ((found as *yield_state).label == y.label) {
+				break;
+			};
+			found = (found as *yield_state).outer;
+		};
+	};
+	const state = match (found) {
 	case let s: *yield_state =>
 		yield s;
 	case null =>
-		report(ctx, pos, "'yield' mimo blok")?;
+		const msg: str = if (y.label != "")
+			"žádný blok s tímto návěštím" else "'yield' mimo blok";
+		report(ctx, pos, msg)?;
 		return;
 	};
 	let value: nullable *expr = null;
@@ -168,7 +190,7 @@ fn check_yield(
 		pos = pos,
 		result = t,
 		terminates = true,
-		value = yield_expr { value = value },
+		value = yield_expr { target = state.id, value = value },
 	})?;
 };
 
@@ -221,7 +243,7 @@ fn check_binding(
 	let t = typesys::lookup_invalid(&ctx.store)?;
 	match (b._type) {
 	case let written: *ast::_type =>
-		t = walk_type(ctx, written, false)?;
+		t = walk_type(ctx, resolve_unsized(written, b.init)?, false)?;
 	case null =>
 		match (infer_declared(ctx, b.init)?) {
 		case let inferred: *typesys::_type =>
@@ -554,28 +576,54 @@ fn check_switch(
 		report(ctx, s.value.pos, "typ hodnoty ve 'switch' nelze odvodit")?;
 		return;
 	};
-	if (!is_integer(t) && !is_bool(t) && !is_rune(t)) {
+	if (!is_integer(t) && !is_bool(t) && !is_rune(t) && !is_string(t)) {
 		report(ctx, s.value.pos,
-			"'switch' zatím jen nad celým číslem, bool a rune")?;
+			"'switch' zatím jen nad celým číslem, bool, rune a řetězcem")?;
 		return;
 	};
+	const strings = is_string(t);
 	const value = check_expr(ctx, s.value, t)?;
 	let failed = value is void;
 
 	let cases: []switch_case = [];
 	let seen: []u64 = [];
 	defer free(seen);
+	let seen_texts: []str = [];
+	defer free(seen_texts);
 	let has_default = false;
 	let all_terminate = true;
 	let any_reaches = false;
 	for (let c .. s.cases) {
 		let options: []u64 = [];
+		let texts: []*expr = [];
 		for (let o .. c.options) {
 			const checked = match (check_expr(ctx, o, t)?) {
 			case let x: *expr =>
 				yield x;
 			case void =>
 				failed = true;
+				continue;
+			};
+			if (strings) {
+				const text = match (checked.value) {
+				case let sc: string_constant =>
+					yield sc.data;
+				case =>
+					report(ctx, o.pos,
+						"hodnota případu není konstantní")?;
+					failed = true;
+					continue;
+				};
+				for (let old .. seen_texts) {
+					if (old == text) {
+						report(ctx, o.pos,
+							"hodnota se ve 'switch' opakuje")?;
+						failed = true;
+						break;
+					};
+				};
+				append(seen_texts, text)?;
+				append(texts, checked)?;
 				continue;
 			};
 			const v = match (constant_value(checked)) {
@@ -605,13 +653,14 @@ fn check_switch(
 			};
 			has_default = true;
 		};
-		match (check_sequence(ctx, pos, c.body, result, expected)?) {
+		match (check_sequence(ctx, pos, c.body, s.label, result, expected)?) {
 		case let body: *expr =>
 			if (!body.terminates) {
 				all_terminate = false;
 			};
 			append(cases, switch_case {
 				options = options,
+				texts = texts,
 				is_default = is_default,
 				body = body,
 			})?;

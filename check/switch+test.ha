@@ -28,5 +28,17 @@
 	assert(error_count("fn f(a: int) int = switch (a) { case 1 => yield 1; case 1 => yield 2; case => yield 0; };") == 1);
 	assert(error_count("fn f(a: int, b: int) int = switch (a) { case b => yield 1; case => yield 0; };") == 1);
 	assert(error_count("fn f(a: int) int = switch (a) { case => yield 1; case => yield 2; };") == 1);
-	assert(error_count("fn f(a: str) int = switch (a) { case \"x\" => yield 1; case => yield 2; };") == 1);
+	assert(error_count("fn f(a: str) int = switch (a) { case \"x\" => yield 1; case => yield 2; };") == 0);
+	assert(error_count("fn f(a: str) int = switch (a) { case \"x\" => yield 1; case \"x\" => yield 2; case => yield 0; };") == 1);
+	assert(error_count("fn f(a: str, b: str) int = switch (a) { case b => yield 1; case => yield 2; };") == 1);
+	assert(error_count("fn f(a: str) int = switch (a) { case \"x\" => yield 1; };") == 1);
+};
+
+@test fn labeled_yield() void = {
+	assert(error_count("fn f() int = { let x: int = :out { for (true) { yield :out, 5; }; }; return x; };") == 0);
+	assert(error_count("fn f(c: bool) int = { return :out { if (c) yield :out, 1; yield :out, 2; }; };") == 0);
+	assert(error_count("fn f(a: int) int = switch :s (a) { case 1 => { yield :s, 3; }; case => yield 4; };") == 0);
+	assert(error_count("fn f() int = { let x: int = :a { let y: int = :b { yield :a, 1; }; yield y; }; return x; };") == 0);
+	assert(error_count("fn f() int = { let x: int = :a { yield :b, 1; }; return x; };") == 1);
+	assert(error_count("fn f() int = { let x: int = :a { yield :a; }; return x; };") == 1);
 };

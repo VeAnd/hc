@@ -51,9 +51,10 @@ export type struct_type = struct {
 	fields: []field,
 };
 
-// "[length]elem", délka je konstantní výraz
+// "[length]elem", délka je konstantní výraz; u "[_]elem" chybí a určí ji
+// literál pole v inicializátoru
 export type array_type = struct {
-	length: *expr,
+	length: nullable *expr,
 	elem: *_type,
 };
 
@@ -209,6 +210,7 @@ export type len_expr = struct {
 };
 
 export type block = struct {
+	label: str, // ":návěští { ... }", jinak prázdné
 	exprs: []*expr,
 };
 
@@ -254,6 +256,7 @@ export type for_loop = struct {
 
 // "switch (hodnota) { case a, b => příkazy; case => příkazy; }"
 export type switch_expr = struct {
+	label: str, // "switch :návěští (...)": označuje tělo každého případu
 	value: *expr,
 	cases: []switch_case,
 };
@@ -266,6 +269,7 @@ export type switch_case = struct {
 
 // "yield" nebo "yield hodnota": hodnota nejvnitřnějšího bloku nebo případu
 export type yield_expr = struct {
+	label: str, // "yield :návěští, hodnota"; bez návěští míří na nejbližší blok
 	value: nullable *expr,
 };
 
