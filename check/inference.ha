@@ -66,8 +66,8 @@ fn infer_array(
 	ctx: *context,
 	a: ast::array_literal,
 ) (*typesys::_type | void | nomem) = {
-	if (len(a.items) == 0) {
-		return;
+	if (len(a.items) == 0 || a.expand) {
+		return; // délku pole musí určit zapsaný typ
 	};
 	let elem: nullable *typesys::_type = null;
 	let numbers: []flexible = [];

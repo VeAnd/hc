@@ -187,6 +187,7 @@ export type struct_literal = struct {
 // "[1, 2, 3]"
 export type array_literal = struct {
 	items: []*expr,
+	expand: bool, // "[a, b...]": poslední prvek vyplní zbytek pole
 };
 
 // "object[index]"

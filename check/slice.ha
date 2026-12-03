@@ -197,7 +197,7 @@ fn empty_slice(
 			terminates = false,
 			value = 0u64,
 		})?;
-		append(inits, field_init { off = off, value = zero })?;
+		append(inits, field_init { off = off, value = zero, copies = 1 })?;
 	};
 	return alloc(expr {
 		pos = pos,

@@ -69,6 +69,7 @@ export type field_address = struct {
 export type field_init = struct {
 	off: size,
 	value: *expr,
+	copies: size, // kolikrát se hodnota uloží za sebou (jinak 1)
 };
 
 // Adresa prvku pole: base + index * stride. Index je celé číslo bez
@@ -307,6 +308,27 @@ fn check_expr(
 		case void => void;
 		};
 	};
+	if (is_integer(expected)) {
+		// užší celé číslo téhož znaménka se povýší na širší
+		match (infer(ctx, e)?) {
+		case let t: *typesys::_type =>
+			if (t != expected && promotable(t, expected)) {
+				const inner = match (check_expr(ctx, e, t)?) {
+				case let x: *expr =>
+					yield x;
+				case void =>
+					return;
+				};
+				return alloc(expr {
+					pos = e.pos,
+					result = expected,
+					terminates = false,
+					value = cast { operand = inner },
+				})?;
+			};
+		case void => void;
+		};
+	};
 	return match (e.repr) {
 	case let n: u64 =>
 		yield check_constant(ctx, e.pos, n, expected)?;
@@ -442,6 +464,10 @@ fn check_binary(
 ) (*expr | void | nomem) = {
 	if (!is_integer(expected)) {
 		report(ctx, pos, "aritmetika vyžaduje celočíselný typ")?;
+		return;
+	};
+	if (unrelated_operands(ctx, b)?) {
+		report(ctx, pos, "typy operandů nelze povýšit")?;
 		return;
 	};
 	const left = match (check_expr(ctx, b.left, expected)?) {
@@ -797,6 +823,14 @@ fn check_comparison(
 			case void => void;
 			};
 		};
+		// užší celé číslo se povýší na typ druhého operandu
+		match (infer(ctx, b.right)?) {
+		case let right: *typesys::_type =>
+			if (wider(left, right)) {
+				hint = right;
+			};
+		case void => void;
+		};
 	};
 	const t = match (hint) {
 	case let t: *typesys::_type =>
@@ -805,6 +839,10 @@ fn check_comparison(
 		yield typesys::lookup_builtin(&ctx.store, ast::builtin::INT)?;
 	};
 	if (typesys::dealias(t).repr is typesys::invalid) {
+		return;
+	};
+	if (unrelated_operands(ctx, b)?) {
+		report(ctx, pos, "typy operandů nelze povýšit")?;
 		return;
 	};
 	const equality = b.op == ast::binop::EQ || b.op == ast::binop::NE;
@@ -891,8 +929,15 @@ fn infer(
 				ast::builtin::BOOL)?;
 		};
 		match (infer(ctx, b.left)?) {
-		case let t: *typesys::_type =>
-			return t;
+		case let l: *typesys::_type =>
+			match (infer(ctx, b.right)?) {
+			case let r: *typesys::_type =>
+				if (wider(l, r)) {
+					return r;
+				};
+			case void => void;
+			};
+			return l;
 		case void =>
 			return infer(ctx, b.right);
 		};
@@ -1001,6 +1046,40 @@ fn is_signed(t: *typesys::_type) bool = {
 	};
 	return false;
 };
+
+// Dvě různá celočíselná jména téhož znaménka a šířky (int a i32) se dají
+// přiřadit, ale operandy jednoho výrazu se na společný typ nepovýší.
+fn unrelated_operands(
+	ctx: *context,
+	b: ast::binary,
+) (bool | nomem) = {
+	const l = match (infer(ctx, b.left)?) {
+	case let t: *typesys::_type =>
+		yield t;
+	case void =>
+		return false;
+	};
+	const r = match (infer(ctx, b.right)?) {
+	case let t: *typesys::_type =>
+		yield t;
+	case void =>
+		return false;
+	};
+	return l != r && is_integer(l) && is_integer(r)
+		&& is_signed(l) == is_signed(r) && !wider(l, r) && !wider(r, l);
+};
+
+// Lze celé číslo typu from povýšit na to? Smí být jen stejně široké nebo
+// užší a musí mít stejné znaménko (int a i32 se tak zaměňují); alias nelze povýšit, na alias ano.
+fn promotable(from: *typesys::_type, to: *typesys::_type) bool = {
+	return from.repr is ast::builtin && is_integer(from)
+		&& is_integer(to) && is_signed(from) == is_signed(to)
+		&& from.layout.bytes <= to.layout.bytes;
+};
+
+// Je to širší než from (a povýšit se na to dá)?
+fn wider(from: *typesys::_type, to: *typesys::_type) bool =
+	promotable(from, to) && from.layout.bytes < to.layout.bytes;
 
 fn is_pointer(t: *typesys::_type) bool = referent_of(t) is *typesys::_type;
 

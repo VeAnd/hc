@@ -423,8 +423,11 @@ fn lower_literal(
 	const addr = reserve(bld, t.layout)?;
 	for (let field .. s.fields) {
 		const value = operand(bld, field.value)?;
-		const target = add_offset(bld, addr, field.off)?;
-		store_value(bld, field.value.result, value, target)?;
+		for (let i = 0z; i < field.copies; i += 1) {
+			const off = field.off + i * size_of(field.value.result);
+			const target = add_offset(bld, addr, off)?;
+			store_value(bld, field.value.result, value, target)?;
+		};
 	};
 	return addr;
 };

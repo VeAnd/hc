@@ -316,7 +316,11 @@ fn check_literal(
 		};
 		match (check_expr(ctx, f.value, found._type)?) {
 		case let x: *expr =>
-			const item = field_init { off = found.off, value = x };
+			const item = field_init {
+				off = found.off,
+				value = x,
+				copies = 1,
+			};
 			append(inits, item)?;
 		case void =>
 			failed = true;

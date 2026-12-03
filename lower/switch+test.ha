@@ -20,3 +20,16 @@ fn count_jnz(src: str) size = {
 	// tři možnosti = tři porovnání
 	assert(count_jnz("fn f(a: int) int = switch (a) { case 1 => yield 1; case 2, 3 => yield 2; case => yield 0; };") == 3);
 };
+
+@test fn expandable_array_stores_every_slot() void = {
+	const out = compile("fn f() [4]int = [1, 2...];");
+	let stores = 0z;
+	for (let b .. out.funcs[0].blocks) {
+		for (let i .. b.insts) {
+			if (i is ir::store) {
+				stores += 1;
+			};
+		};
+	};
+	assert(stores == 4);
+};

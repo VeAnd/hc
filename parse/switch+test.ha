@@ -22,3 +22,9 @@ fn body_of(src: str) []*ast::expr = {
 	assert((items[0].repr as ast::yield_expr).value is null);
 	assert((items[1].repr as ast::yield_expr).value is *ast::expr);
 };
+
+@test fn expandable_array() void = {
+	const items = body_of("fn f() void = { [1, 2...]; [3]; };");
+	assert((items[0].repr as ast::array_literal).expand);
+	assert(!(items[1].repr as ast::array_literal).expand);
+};

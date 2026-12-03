@@ -922,9 +922,14 @@ fn array_literal(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	want(p, lex::kind::LBRACKET, "očekávána '['")?;
 	let items: []*ast::expr = [];
+	let expand = false;
 	for (p.tok.kind != lex::kind::RBRACKET) {
 		const item = expr(p)?;
 		append(items, alloc(item)?)?;
+		if (accept(p, lex::kind::ELLIPSIS)?) {
+			expand = true;
+			break;
+		};
 		if (!accept(p, lex::kind::COMMA)?) {
 			break;
 		};
@@ -932,7 +937,7 @@ fn array_literal(p: *parser) (ast::expr | lex::error | nomem) = {
 	want(p, lex::kind::RBRACKET, "očekávána ']'")?;
 	return ast::expr {
 		pos = pos,
-		repr = ast::array_literal { items = items },
+		repr = ast::array_literal { items = items, expand = expand },
 	};
 };
 

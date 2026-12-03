@@ -101,6 +101,7 @@ fn collect_arguments(
 			append(inits, field_init {
 				off = i * elem.layout.bytes,
 				value = x,
+				copies = 1,
 			})?;
 		case void =>
 			failed = true;

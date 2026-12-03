@@ -105,7 +105,12 @@ fn check_array_literal(
 		report(ctx, pos, "hodnota neodpovídá typu")?;
 		return;
 	};
-	if (len(l.items) != array.length) {
+	if (l.expand) {
+		if (len(l.items) > array.length) {
+			report(ctx, pos, "příliš mnoho prvků pro pole")?;
+			return;
+		};
+	} else if (len(l.items) != array.length) {
 		report(ctx, pos, "počet prvků neodpovídá délce pole")?;
 		return;
 	};
@@ -115,9 +120,15 @@ fn check_array_literal(
 	for (let i = 0z; i < len(l.items); i += 1) {
 		match (check_expr(ctx, l.items[i], array.elem)?) {
 		case let x: *expr =>
+			// "[a, b...]": poslední prvek se opakuje do konce pole
+			let copies = 1z;
+			if (l.expand && i == len(l.items) - 1) {
+				copies = array.length - i;
+			};
 			const item = field_init {
 				off = i * array.elem.layout.bytes,
 				value = x,
+				copies = copies,
 			};
 			append(inits, item)?;
 		case void =>

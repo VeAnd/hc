@@ -170,6 +170,8 @@ run opaque 42
 run bits 42
 run yields 42
 run defers 42
+run promote 42
+run expand 42
 modules modules 42
 modules wildcard 42
 built build-modules 42 tests/modules.hc tests/wrap.c
@@ -199,6 +201,8 @@ reject bitserr
 reject yieldserr
 reject defererr
 reject labelerr
+reject promoteerr
+reject expanderr
 
 if [ "$failed" -ne 0 ]; then
 	echo "neprošlo: $failed"
