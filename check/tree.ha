@@ -39,6 +39,11 @@ export type cast = struct {
 };
 
 // Řetězcová konstanta: literál nebo hodnota "def".
+// "p as *T": ukazatel, který se ověří proti null (null ukončí program).
+export type non_null = struct {
+	operand: *expr,
+};
+
 export type string_constant = struct {
 	data: str,
 };
@@ -204,7 +209,7 @@ export type expr = struct {
 		| continue_stmt | unary | address | deref | indirect_assign
 		| cast | field_address | struct_literal | element_address
 		| length_of | temporary_address | slice_element | subslice
-		| string_constant),
+		| string_constant | non_null),
 };
 
 export type func = struct {
@@ -311,6 +316,28 @@ fn check_expr(
 		case void => void;
 		};
 	};
+	if (is_nullable(expected)) {
+		// "*T" se bez přetypování povýší na "nullable *T"
+		match (infer(ctx, e)?) {
+		case let t: *typesys::_type =>
+			if (t != expected && is_pointer(t)
+					&& promotes_to_nullable(t, expected)) {
+				const inner = match (check_expr(ctx, e, t)?) {
+				case let x: *expr =>
+					yield x;
+				case void =>
+					return;
+				};
+				return alloc(expr {
+					pos = e.pos,
+					result = expected,
+					terminates = false,
+					value = cast { operand = inner },
+				})?;
+			};
+		case void => void;
+		};
+	};
 	if (is_integer(expected)) {
 		// užší celé číslo téhož znaménka se povýší na širší
 		match (infer(ctx, e)?) {
@@ -357,6 +384,12 @@ fn check_expr(
 		yield check_unary(ctx, e.pos, u, expected)?;
 	case let c: ast::cast =>
 		yield check_cast(ctx, e.pos, c, expected)?;
+	case ast::null_literal =>
+		yield check_null(ctx, e.pos, expected)?;
+	case let t: ast::type_test =>
+		yield check_type_test(ctx, e.pos, t, expected)?;
+	case let a: ast::type_assert =>
+		yield check_type_assert(ctx, e.pos, a, expected)?;
 	case let b: ast::block =>
 		yield check_block(ctx, e.pos, b, current_return(ctx)?, expected)?;
 	case let c: ast::if_expr =>
@@ -832,6 +865,11 @@ fn check_comparison(
 			if (wider(left, right)) {
 				hint = right;
 			};
+			// "*T" a "nullable *T" se porovnají jako "nullable *T"
+			if (is_nullable(right) && is_pointer(left)
+					&& promotes_to_nullable(left, right)) {
+				hint = right;
+			};
 		case void => void;
 		};
 	};
@@ -850,7 +888,7 @@ fn check_comparison(
 	};
 	const equality = b.op == ast::binop::EQ || b.op == ast::binop::NE;
 	if (!is_integer(t) && !(equality && (is_bool(t) || is_rune(t)
-			|| is_pointer(t) || is_string(t)))) {
+			|| is_pointer(t) || is_nullable(t) || is_string(t)))) {
 		report(ctx, pos, "tyto hodnoty nelze porovnat")?;
 		return;
 	};
@@ -902,6 +940,10 @@ fn infer(
 		return infer_call(ctx, c);
 	case let c: ast::cast =>
 		return infer_type(ctx, c._type);
+	case ast::type_test =>
+		return typesys::lookup_builtin(&ctx.store, ast::builtin::BOOL)?;
+	case let a: ast::type_assert =>
+		return infer_type(ctx, a._type);
 	case let l: ast::struct_literal =>
 		return infer_type(ctx, l._type);
 	case let m: ast::member =>
@@ -1086,10 +1128,168 @@ fn wider(from: *typesys::_type, to: *typesys::_type) bool =
 
 fn is_pointer(t: *typesys::_type) bool = referent_of(t) is *typesys::_type;
 
+// "nullable *T"; takový ukazatel se nedá dereferencovat, dokud se neověří.
+fn is_nullable(t: *typesys::_type) bool = {
+	match (typesys::dealias(t).repr) {
+	case let p: typesys::pointer_type =>
+		return p.maybe_null;
+	case =>
+		return false;
+	};
+};
+
+// Je plain obyčejný ukazatel téhož typu jako nullable ukazatel maybe?
+fn promotes_to_nullable(
+	plain: *typesys::_type,
+	maybe: *typesys::_type,
+) bool = {
+	match (referent_of(plain)) {
+	case let a: *typesys::_type =>
+		match (nullable_referent(maybe)) {
+		case let b: *typesys::_type =>
+			return a == b;
+		case void => void;
+		};
+	case void => void;
+	};
+	return false;
+};
+
+fn nullable_referent(t: *typesys::_type) (*typesys::_type | void) = {
+	match (typesys::dealias(t).repr) {
+	case let p: typesys::pointer_type =>
+		if (p.maybe_null) {
+			return p.referent;
+		};
+		return;
+	case =>
+		return;
+	};
+};
+
+// "null": hodnota nullable ukazatele.
+fn check_null(
+	ctx: *context,
+	pos: source::pos,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	if (!is_nullable(expected)) {
+		report(ctx, pos, "'null' lze použít jen jako 'nullable' ukazatel")?;
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		terminates = false,
+		value = 0u64,
+	})?;
+};
+
+// Typ operandu pro "is" a "as": musí to být nullable ukazatel.
+fn nullable_operand(
+	ctx: *context,
+	pos: source::pos,
+	operand: *ast::expr,
+) (*expr | void | nomem) = {
+	const t = match (infer(ctx, operand)?) {
+	case let t: *typesys::_type =>
+		yield t;
+	case void =>
+		report(ctx, pos, "typ výrazu nelze odvodit")?;
+		return;
+	};
+	if (!is_nullable(t)) {
+		report(ctx, pos, "'is' a 'as' zatím jen u 'nullable' ukazatelů")?;
+		return;
+	};
+	return check_expr(ctx, operand, t)?;
+};
+
+// "p is null" a "p is *T" jsou porovnání s nulou.
+fn check_type_test(
+	ctx: *context,
+	pos: source::pos,
+	t: ast::type_test,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	if (!is_bool(expected)) {
+		report(ctx, pos, "'is' dává bool")?;
+		return;
+	};
+	const operand = match (nullable_operand(ctx, pos, t.operand)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	let op = ast::binop::EQ;
+	match (t._type) {
+	case let written: *ast::_type =>
+		const target = walk_type(ctx, written, false)?;
+		const plain = typesys::lookup_pointer(&ctx.store,
+			nullable_referent(operand.result) as *typesys::_type)?;
+		if (target != plain) {
+			report(ctx, pos,
+				"'is' zkouší jen 'null' nebo ukazatel stejného typu")?;
+			return;
+		};
+		op = ast::binop::NE;
+	case null => void;
+	};
+	const zero = alloc(expr {
+		pos = pos,
+		result = operand.result,
+		terminates = false,
+		value = 0u64,
+	})?;
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		terminates = false,
+		value = binary { op = op, left = operand, right = zero },
+	})?;
+};
+
+// "p as *T": ověří, že p není null.
+fn check_type_assert(
+	ctx: *context,
+	pos: source::pos,
+	a: ast::type_assert,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	const operand = match (nullable_operand(ctx, pos, a.operand)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	const target = walk_type(ctx, a._type, false)?;
+	const plain = typesys::lookup_pointer(&ctx.store,
+		nullable_referent(operand.result) as *typesys::_type)?;
+	if (target != plain) {
+		report(ctx, pos, "'as' zde smí dát jen ukazatel stejného typu")?;
+		return;
+	};
+	if (target != expected) {
+		report(ctx, pos, "hodnota neodpovídá typu")?;
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = target,
+		terminates = false,
+		value = non_null { operand = operand },
+	})?;
+};
+
 // Na co ukazatel ukazuje. Pro jiné typy než ukazatele vrací void.
 fn referent_of(t: *typesys::_type) (*typesys::_type | void) = {
 	match (typesys::dealias(t).repr) {
 	case let p: typesys::pointer_type =>
+		// přes nullable ukazatel nejde číst ani zapisovat
+		if (p.maybe_null) {
+			return;
+		};
 		return p.referent;
 	case =>
 		return;
@@ -1122,7 +1322,8 @@ fn is_opaque_pointer(t: *typesys::_type) bool = {
 
 // Typy, které se vejdou do jednoho registru a umíme je uložit.
 fn is_scalar(t: *typesys::_type) bool =
-	is_integer(t) || is_bool(t) || is_rune(t) || is_pointer(t);
+	is_integer(t) || is_bool(t) || is_rune(t) || is_pointer(t)
+		|| is_nullable(t);
 
 fn is_rune(t: *typesys::_type) bool = {
 	match (typesys::dealias(t).repr) {

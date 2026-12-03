@@ -220,7 +220,9 @@ fn walk_type(
 	case let p: ast::pointer =>
 		const referent = walk_type(ctx, p.referent,
 			p.referent.repr is ast::name)?;
-		yield typesys::lookup_pointer(&ctx.store, referent)?;
+		yield if (p.maybe_null) typesys::lookup_nullable_pointer(
+			&ctx.store, referent)? else typesys::lookup_pointer(
+			&ctx.store, referent)?;
 	case let n: ast::name =>
 		yield use_name(ctx, n.ident, t.pos, true, indirect)?;
 	case let st: ast::struct_type =>

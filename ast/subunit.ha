@@ -39,6 +39,7 @@ export type name = struct {
 
 export type pointer = struct {
 	referent: *_type,
+	maybe_null: bool, // "nullable *T"
 };
 
 export type field = struct {
@@ -158,6 +159,21 @@ export type unop = enum {
 export type unary = struct {
 	op: unop,
 	operand: *expr,
+};
+
+// "null"
+export type null_literal = void;
+
+// "výraz is typ" nebo "výraz is null" (_type je pak null)
+export type type_test = struct {
+	operand: *expr,
+	_type: nullable *_type,
+};
+
+// "výraz as typ": ukazatel, o kterém víme, že není null
+export type type_assert = struct {
+	operand: *expr,
+	_type: *_type,
 };
 
 // "operand: typ"
@@ -293,7 +309,7 @@ export type expr = struct {
 		| typed_literal | rune_literal
 		| block | return_expr | binding | assign | call | if_expr
 		| for_loop | break_stmt | continue_stmt | switch_expr | yield_expr
-		| defer_expr
+		| defer_expr | null_literal | type_test | type_assert
 		| unary | cast | member
 		| struct_literal | array_literal | indexing | len_expr
 		| slicing),

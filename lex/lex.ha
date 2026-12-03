@@ -318,6 +318,14 @@ fn keyword(word: str) kind = {
 		yield kind::YIELD;
 	case "defer" =>
 		yield kind::DEFER;
+	case "null" =>
+		yield kind::NULL;
+	case "nullable" =>
+		yield kind::NULLABLE;
+	case "is" =>
+		yield kind::IS;
+	case "as" =>
+		yield kind::AS;
 	case =>
 		yield kind::IDENT;
 	};

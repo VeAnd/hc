@@ -349,11 +349,15 @@ fn type_ref(p: *parser) (*ast::_type | lex::error | nomem) = {
 	if (p.tok.kind == lex::kind::LBRACKET) {
 		return array_type(p);
 	};
-	if (accept(p, lex::kind::STAR)?) {
+	const maybe_null = accept(p, lex::kind::NULLABLE)?;
+	if (maybe_null) {
+		want(p, lex::kind::STAR, "očekávána '*' za 'nullable'")?;
+	};
+	if (maybe_null || accept(p, lex::kind::STAR)?) {
 		const referent = type_ref(p)?;
 		return alloc(ast::_type {
 			pos = pos,
-			repr = ast::pointer { referent = referent },
+			repr = ast::pointer { referent = referent, maybe_null = maybe_null },
 		})?;
 	};
 	const id = ident(p)?;
@@ -636,13 +640,26 @@ fn combine(
 // "x: typ" váže silněji než binární operátory, slaběji než unární.
 fn cast(p: *parser) (ast::expr | lex::error | nomem) = {
 	let result = unary(p)?;
-	for (p.tok.kind == lex::kind::COLON) {
+	for (p.tok.kind == lex::kind::COLON || p.tok.kind == lex::kind::IS
+			|| p.tok.kind == lex::kind::AS) {
+		const kind = p.tok.kind;
 		const pos = advance(p)?.pos;
-		const t = type_ref(p)?;
 		const operand = alloc(result)?;
+		if (kind == lex::kind::IS && accept(p, lex::kind::NULL)?) {
+			result = ast::expr {
+				pos = pos,
+				repr = ast::type_test { operand = operand, _type = null },
+			};
+			continue;
+		};
+		const t = type_ref(p)?;
 		result = ast::expr {
 			pos = pos,
-			repr = ast::cast { operand = operand, _type = t },
+			repr = if (kind == lex::kind::COLON)
+				ast::cast { operand = operand, _type = t }
+			else if (kind == lex::kind::IS)
+				ast::type_test { operand = operand, _type = t }
+			else ast::type_assert { operand = operand, _type = t },
 		};
 	};
 	return result;
@@ -823,6 +840,10 @@ fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	};
 	if (p.tok.kind == lex::kind::STRING) {
 		return string_literal(p);
+	};
+	if (p.tok.kind == lex::kind::NULL) {
+		advance(p)?;
+		return ast::expr { pos = pos, repr = ast::null_literal };
 	};
 	if (p.tok.kind == lex::kind::TRUE
 			|| p.tok.kind == lex::kind::FALSE) {

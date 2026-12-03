@@ -141,6 +141,8 @@ fn lower_expr(
 		yield lower_unary(bld, e.result, u)?;
 	case let c: check::cast =>
 		yield lower_cast(bld, e.result, c)?;
+	case let n: check::non_null =>
+		yield lower_non_null(bld, n)?;
 	case let f: check::field_address =>
 		yield lower_field_address(bld, f)?;
 	case let s: check::struct_literal =>
@@ -273,6 +275,39 @@ fn extend(
 
 // Přetypování mezi celými čísly. Mezi typy se stejnou šířkou 4 nebo
 // 8 bajtů se bity nemění a nevzniká žádná instrukce.
+// "p as *T": pro null program skončí přes abort().
+fn lower_non_null(
+	bld: *builder,
+	n: check::non_null,
+) (ir::temp | error | nomem) = {
+	const value = pointer_operand(bld, n.operand)?;
+	const is_null = new_temp(bld);
+	append(bld.insts, ir::compare {
+		dest = is_null,
+		operands = ir::class::L,
+		rel = ir::relation::EQ,
+		left = value,
+		right = 0u64,
+	})?;
+	const fail_label = new_label(bld)?;
+	const ok_label = new_label(bld)?;
+	close_block(bld, ir::jnz {
+		cond = is_null,
+		if_true = fail_label,
+		if_false = ok_label,
+	})?;
+	bld.label = fail_label;
+	append(bld.insts, ir::call {
+		symbol = "abort",
+		args = [],
+		result = void,
+		fixed = void,
+	})?;
+	close_block(bld, ir::jmp { target = ok_label })?;
+	bld.label = ok_label;
+	return value;
+};
+
 fn lower_cast(
 	bld: *builder,
 	t: *typesys::_type,

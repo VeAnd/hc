@@ -42,3 +42,13 @@ fn body_of(src: str) []*ast::expr = {
 	const t = (bind._type as *ast::_type).repr as ast::array_type;
 	assert(t.length is null);
 };
+
+@test fn nullable_forms() void = {
+	const items = body_of("fn f() void = { let p: nullable *int = null; p is null; p is *int; p as *int; };");
+	const t = ((items[0].repr as ast::binding)._type as *ast::_type).repr as ast::pointer;
+	assert(t.maybe_null);
+	assert((items[0].repr as ast::binding).init.repr is ast::null_literal);
+	assert((items[1].repr as ast::type_test)._type is null);
+	assert((items[2].repr as ast::type_test)._type is *ast::_type);
+	assert(items[3].repr is ast::type_assert);
+};

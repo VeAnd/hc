@@ -23,6 +23,10 @@ export type kind = enum {
 	USE,
 	YIELD,
 	DEFER,
+	NULL,
+	NULLABLE,
+	IS,
+	AS,
 	// atributy
 	ATTR_SYMBOL, // @symbol
 	// interpunkce

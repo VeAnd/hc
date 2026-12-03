@@ -4,6 +4,7 @@ use ast;
 
 export type pointer_type = struct {
 	referent: *_type,
+	maybe_null: bool, // "nullable *T" smí být null
 };
 
 export type field = struct {
@@ -75,17 +76,32 @@ export fn lookup_builtin(s: *store, b: ast::builtin) (*_type | nomem) = {
 	return add(s, builtin(b), b);
 };
 
-export fn lookup_pointer(s: *store, referent: *_type) (*_type | nomem) = {
+export fn lookup_pointer(s: *store, referent: *_type) (*_type | nomem) =
+	lookup_pointer_kind(s, referent, false);
+
+export fn lookup_nullable_pointer(
+	s: *store,
+	referent: *_type,
+) (*_type | nomem) = lookup_pointer_kind(s, referent, true);
+
+fn lookup_pointer_kind(
+	s: *store,
+	referent: *_type,
+	maybe_null: bool,
+) (*_type | nomem) = {
 	for (let t .. s.types) {
 		match (t.repr) {
 		case let other: pointer_type =>
-			if (other.referent == referent) {
+			if (other.referent == referent && other.maybe_null == maybe_null) {
 				return t;
 			};
 		case => void;
 		};
 	};
-	return add(s, pointer(), pointer_type { referent = referent });
+	return add(s, pointer(), pointer_type {
+		referent = referent,
+		maybe_null = maybe_null,
+	});
 };
 
 // Přebírá vlastnictví fields. Typy polí kromě ukazatelů musí být dokončené.
