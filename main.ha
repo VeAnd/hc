@@ -16,10 +16,12 @@ export fn main() void = {
 	};
 };
 
-fn usage() never = fmt::fatalf(
+fn usage() never = {
+	fmt::fatalf(
 	"použití: {0} [-N modul] soubor.ha ...\n"
 	"         {0} build [-o výstup] [adresář | soubory] [soubory.c ...] [-l...]",
 	os::args[0]);
+};
 
 // "[-N modul] soubor.ha ..." vypíše QBE IL. Volba "-N" udává jméno
 // překládaného modulu, bez ní jde o kořenový.

@@ -22,6 +22,15 @@ export type array_type = struct {
 	length: size, // počet prvků
 };
 
+// Tagovaná unie. Členy jsou seřazené podle pořadí typů ve store, takže
+// stejná množina členů dává vždy týž typ. V paměti leží nejdřív číslo
+// členu (u32, viz tag_of), pak od posunu UNION_PAYLOAD hodnota.
+export type union_type = struct {
+	members: []*_type,
+};
+
+export def UNION_PAYLOAD: size = 8;
+
 export type slice_type = struct {
 	elem: *_type,
 };
@@ -43,7 +52,7 @@ export type func_type = struct {
 export type invalid = void;
 
 export type repr = (ast::builtin | pointer_type | struct_type | array_type
-	| slice_type | alias_type | func_type | invalid);
+	| slice_type | alias_type | func_type | union_type | invalid);
 
 export type _type = struct {
 	layout: layout,
@@ -122,6 +131,54 @@ export fn lookup_struct(s: *store, fields: []field) (*_type | nomem) = {
 	};
 	finish_struct(&shape);
 	return add(s, shape, struct_type { fields = fields });
+};
+
+// Číslo, kterým se v tagované unii značí člen t: jeho pořadí ve store plus
+// jedna. Stejný typ má v každé unii stejné číslo, takže se hodnota unie
+// převádí na větší unii prostým zkopírováním.
+export fn tag_of(s: *store, t: *_type) u32 = {
+	for (let i = 0z; i < len(s.types); i += 1) {
+		if (s.types[i] == t) {
+			return (i + 1): u32;
+		};
+	};
+	abort("typ není ve store");
+};
+
+// Přebírá vlastnictví members; typy musí být dokončené, bez unií (ty se
+// rozvinou dřív) a navzájem různé.
+export fn lookup_union(s: *store, members: []*_type) (*_type | nomem) = {
+	// řazení vkládáním podle pořadí ve store
+	for (let i = 1z; i < len(members); i += 1) {
+		let j = i;
+		for (j > 0 && tag_of(s, members[j - 1]) > tag_of(s, members[j])) {
+			const tmp = members[j - 1];
+			members[j - 1] = members[j];
+			members[j] = tmp;
+			j -= 1;
+		};
+	};
+	for (let t .. s.types) {
+		match (t.repr) {
+		case let other: union_type =>
+			if (same_types(other.members, members)) {
+				free(members);
+				return t;
+			};
+		case => void;
+		};
+	};
+	let payload = 0z;
+	for (let m .. members) {
+		if (m.layout.bytes > payload) {
+			payload = m.layout.bytes;
+		};
+	};
+	const shape = layout {
+		bytes = UNION_PAYLOAD + (payload + 7) / 8 * 8,
+		alignment = 8,
+	};
+	return add(s, shape, union_type { members = members });
 };
 
 // Typ prvku musí být dokončený. Prvky leží těsně za sebou, velikost typu
@@ -222,6 +279,8 @@ export fn finish(s: *store) void = {
 			free(st.fields);
 		case let ft: func_type =>
 			free(ft.params);
+		case let ut: union_type =>
+			free(ut.members);
 		case => void;
 		};
 		free(t);

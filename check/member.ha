@@ -413,6 +413,13 @@ fn is_storable(t: *typesys::_type) bool = {
 		return true;
 	case typesys::invalid =>
 		return true;
+	case let u: typesys::union_type =>
+		for (let m .. u.members) {
+			if (!is_storable(m) && !is_void(m)) {
+				return false;
+			};
+		};
+		return true;
 	case =>
 		return is_scalar(t) || is_string(t);
 	};

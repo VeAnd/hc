@@ -1,0 +1,353 @@
+// Tagované unie "(T1 | T2 | ...)".
+use ast;
+use source;
+use typesys;
+
+// "T1 | T2": hodnota tagované unie. Tag je číslo člena (typesys::tag_of).
+export type tagged = struct {
+	tag: u32,
+	value: *expr,
+};
+
+// Hodnota unie převedená na větší unii, která má všechny její členy.
+export type widen_union = struct {
+	operand: *expr,
+};
+
+// "x is T" pro unii
+export type tag_test = struct {
+	operand: *expr,
+	tag: u32,
+};
+
+// "x as T" pro unii: jiný člen ukončí program
+export type tag_assert = struct {
+	operand: *expr,
+	tag: u32,
+};
+
+fn union_of(t: *typesys::_type) (typesys::union_type | void) = {
+	match (typesys::dealias(t).repr) {
+	case let u: typesys::union_type =>
+		return u;
+	case => void;
+	};
+	return;
+};
+
+fn is_union(t: *typesys::_type) bool = union_of(t) is typesys::union_type;
+
+fn has_member(u: typesys::union_type, t: *typesys::_type) bool = {
+	for (let m .. u.members) {
+		if (m == t) {
+			return true;
+		};
+	};
+	return false;
+};
+
+// Jsou všechny členy a v unii b?
+fn is_subset(a: typesys::union_type, b: typesys::union_type) bool = {
+	for (let m .. a.members) {
+		if (!has_member(b, m)) {
+			return false;
+		};
+	};
+	return true;
+};
+
+// Přidá člen, vnořené unie rozvine a duplicity zahodí.
+fn add_member(
+	out: *[]*typesys::_type,
+	t: *typesys::_type,
+) (void | nomem) = {
+	match (union_of(t)) {
+	case let u: typesys::union_type =>
+		for (let m .. u.members) {
+			add_member(out, m)?;
+		};
+		return;
+	case void => void;
+	};
+	for (let m .. *out) {
+		if (m == t) {
+			return;
+		};
+	};
+	append(out, t)?;
+};
+
+// Typ "(T1 | T2 | ...)".
+fn walk_union(
+	ctx: *context,
+	pos: source::pos,
+	u: ast::union_type,
+) (*typesys::_type | nomem) = {
+	let members: []*typesys::_type = [];
+	let failed = false;
+	for (let item .. u.members) {
+		const m = walk_type(ctx, item, false)?;
+		if (is_opaque(m) || typesys::dealias(m).repr is typesys::invalid) {
+			if (is_opaque(m)) {
+				report(ctx, item.pos,
+					"unie nemůže obsahovat typ opaque")?;
+			};
+			failed = true;
+			continue;
+		};
+		add_member(&members, m)?;
+	};
+	for (let m .. members) {
+		if (!is_storable(m) && !is_void(m)) {
+			report(ctx, pos,
+				"člen unie tohoto typu zatím neumím")?;
+			failed = true;
+			break;
+		};
+	};
+	if (failed || len(members) < 2) {
+		if (!failed) {
+			report(ctx, pos,
+				"unie potřebuje aspoň dva různé členy")?;
+		};
+		free(members);
+		return typesys::lookup_invalid(&ctx.store)?;
+	};
+	return typesys::lookup_union(&ctx.store, members)?;
+};
+
+fn is_void(t: *typesys::_type) bool = {
+	match (typesys::dealias(t).repr) {
+	case let b: ast::builtin =>
+		return b == ast::builtin::VOID;
+	case => void;
+	};
+	return false;
+};
+
+fn wrap_member(
+	ctx: *context,
+	pos: source::pos,
+	whole: *typesys::_type,
+	member: *typesys::_type,
+	value: *expr,
+) (*expr | nomem) = {
+	return alloc(expr {
+		pos = pos,
+		result = whole,
+		terminates = false,
+		value = tagged {
+			tag = typesys::tag_of(&ctx.store, member),
+			value = value,
+		},
+	})?;
+};
+
+// Převod výrazu na očekávanou unii: výraz typu člena se zabalí, menší
+// unie se rozšíří. Číselné a jiné literály bez vlastního typu se zkusí
+// postupně jako jednotlivé členy; vezme se první, který projde.
+// Volá se jen tehdy, když typ výrazu není přímo očekávaná unie.
+fn check_to_union(
+	ctx: *context,
+	e: *ast::expr,
+	expected: *typesys::_type,
+) (*expr | bool | void | nomem) = {
+	match (infer(ctx, e)?) {
+	case let t: *typesys::_type =>
+		if (t == expected) {
+			return true;
+		};
+	case void => void;
+	};
+	match (convert_to_union(ctx, e, expected)?) {
+	case let x: *expr =>
+		return x;
+	case void =>
+		return;
+	};
+};
+
+// Je operand "is"/"as" unie?
+fn is_union_operand(
+	ctx: *context,
+	e: *ast::expr,
+) (bool | nomem) = {
+	match (infer(ctx, e)?) {
+	case let t: *typesys::_type =>
+		return is_union(t);
+	case void =>
+		return false;
+	};
+};
+
+fn convert_to_union(
+	ctx: *context,
+	e: *ast::expr,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	const u = union_of(expected) as typesys::union_type;
+	match (infer(ctx, e)?) {
+	case let t: *typesys::_type =>
+		match (union_of(t)) {
+		case let from: typesys::union_type =>
+			if (!is_subset(from, u)) {
+				report(ctx, e.pos,
+					"unie má členy, které cílová unie nemá")?;
+				return;
+			};
+			const inner = match (check_expr(ctx, e, t)?) {
+			case let x: *expr =>
+				yield x;
+			case void =>
+				return;
+			};
+			return alloc(expr {
+				pos = e.pos,
+				result = expected,
+				terminates = false,
+				value = widen_union { operand = inner },
+			})?;
+		case void => void;
+		};
+		if (!has_member(u, t)) {
+			// třeba povýšení čísla nebo ukazatele na člen
+			return try_members(ctx, e, expected, u)?;
+		};
+		const inner = match (check_expr(ctx, e, t)?) {
+		case let x: *expr =>
+			yield x;
+		case void =>
+			return;
+		};
+		return wrap_member(ctx, e.pos, expected, t, inner)?;
+	case void =>
+		return try_members(ctx, e, expected, u)?;
+	};
+};
+
+// Vyzkouší všechny členy; neúspěšné pokusy po sobě nenechají hlášení.
+// Projít musí právě jeden člen, jinak je převod nejednoznačný (stejně jako
+// u harec).
+fn try_members(
+	ctx: *context,
+	e: *ast::expr,
+	expected: *typesys::_type,
+	u: typesys::union_type,
+) (*expr | void | nomem) = {
+	let found: (*expr | void) = void;
+	let found_member: *typesys::_type = expected;
+	let count = 0z;
+	for (let m .. u.members) {
+		const mark = len(ctx.diags);
+		match (check_expr(ctx, e, m)?) {
+		case let x: *expr =>
+			if (len(ctx.diags) == mark) {
+				count += 1;
+				found = x;
+				found_member = m;
+			};
+		case void => void;
+		};
+		for (len(ctx.diags) > mark) {
+			delete(ctx.diags[len(ctx.diags) - 1]);
+		};
+	};
+	if (count == 0) {
+		report(ctx, e.pos, "hodnota nepasuje do žádného členu unie")?;
+		return;
+	};
+	if (count > 1) {
+		report(ctx, e.pos, "hodnota pasuje do více členů unie")?;
+		return;
+	};
+	return wrap_member(ctx, e.pos, expected, found_member,
+		found as *expr)?;
+};
+
+// "x is T" a "x as T" na unii; T musí být člen.
+fn union_target(
+	ctx: *context,
+	pos: source::pos,
+	u: typesys::union_type,
+	written: *ast::_type,
+) (*typesys::_type | void | nomem) = {
+	const target = walk_type(ctx, written, false)?;
+	if (!has_member(u, target)) {
+		report(ctx, pos, "tento typ není členem unie")?;
+		return;
+	};
+	return target;
+};
+
+fn check_union_test(
+	ctx: *context,
+	pos: source::pos,
+	t: ast::type_test,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	const ot = infer(ctx, t.operand)? as *typesys::_type;
+	const u = union_of(ot) as typesys::union_type;
+	const written = match (t._type) {
+	case let w: *ast::_type =>
+		yield w;
+	case null =>
+		report(ctx, pos, "'is null' jen u nullable ukazatele")?;
+		return;
+	};
+	const target = match (union_target(ctx, pos, u, written)?) {
+	case let x: *typesys::_type =>
+		yield x;
+	case void =>
+		return;
+	};
+	const operand = match (check_expr(ctx, t.operand, ot)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		terminates = false,
+		value = tag_test {
+			operand = operand,
+			tag = typesys::tag_of(&ctx.store, target),
+		},
+	})?;
+};
+
+fn check_union_assert(
+	ctx: *context,
+	pos: source::pos,
+	a: ast::type_assert,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	const ot = infer(ctx, a.operand)? as *typesys::_type;
+	const u = union_of(ot) as typesys::union_type;
+	const target = match (union_target(ctx, pos, u, a._type)?) {
+	case let x: *typesys::_type =>
+		yield x;
+	case void =>
+		return;
+	};
+	if (target != expected) {
+		report(ctx, pos, "hodnota neodpovídá typu")?;
+		return;
+	};
+	const operand = match (check_expr(ctx, a.operand, ot)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = target,
+		terminates = false,
+		value = tag_assert {
+			operand = operand,
+			tag = typesys::tag_of(&ctx.store, target),
+		},
+	})?;
+};

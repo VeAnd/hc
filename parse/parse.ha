@@ -351,14 +351,29 @@ fn type_ref(p: *parser) (*ast::_type | lex::error | nomem) = {
 	};
 	if (accept(p, lex::kind::LPAREN)?) {
 		let items: []*ast::_type = [];
-		for (true) {
-			append(items, type_ref(p)?)?;
-			if (!accept(p, lex::kind::COMMA)?) {
-				break;
+		const first = type_ref(p)?;
+		append(items, first)?;
+		if (p.tok.kind == lex::kind::PIPE) {
+			// "(T1 | T2 | ...)": tagovaná unie
+			for (accept(p, lex::kind::PIPE)?) {
+				append(items, type_ref(p)?)?;
 			};
+			want(p, lex::kind::RPAREN, "očekávána ')'")?;
+			return alloc(ast::_type {
+				pos = pos,
+				repr = ast::union_type { members = items },
+			})?;
+		};
+		if (accept(p, lex::kind::COMMA)?) {
+			if (p.tok.kind != lex::kind::RPAREN) {
+				append(items, type_ref(p)?)?;
+			};
+		};
+		for (accept(p, lex::kind::COMMA)?) {
 			if (p.tok.kind == lex::kind::RPAREN) {
 				break;
 			};
+			append(items, type_ref(p)?)?;
 		};
 		want(p, lex::kind::RPAREN, "očekávána ')'")?;
 		if (len(items) < 2) {

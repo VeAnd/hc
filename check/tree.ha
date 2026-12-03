@@ -209,7 +209,8 @@ export type expr = struct {
 		| continue_stmt | unary | address | deref | indirect_assign
 		| cast | field_address | struct_literal | element_address
 		| length_of | temporary_address | slice_element | subslice
-		| string_constant | non_null),
+		| string_constant | non_null | tagged | widen_union | tag_test
+		| tag_assert),
 };
 
 export type func = struct {
@@ -298,6 +299,15 @@ fn check_expr(
 ) (*expr | void | nomem) = {
 	if (typesys::dealias(expected).repr is typesys::invalid) {
 		return; // chyba už byla ohlášena
+	};
+	if (is_union(expected)) {
+		match (check_to_union(ctx, e, expected)?) {
+		case let x: *expr =>
+			return x;
+		case bool => void; // typ už je přesně ta unie
+		case void =>
+			return;
+		};
 	};
 	if (is_opaque_pointer(expected)) {
 		// "*opaque" přijme bez přetypování každý ukazatel
@@ -669,6 +679,21 @@ fn check_cast(
 	const target = walk_type(ctx, c._type, false)?;
 	if (typesys::dealias(target).repr is typesys::invalid) {
 		return;
+	};
+	if (is_union(target)) {
+		// "x: (A | B)" je totéž co přiřazení do unie
+		if (target != expected) {
+			report(ctx, pos, "typ přetypování neodpovídá")?;
+			return;
+		};
+		return match (check_to_union(ctx, c.operand, target)?) {
+		case let x: *expr =>
+			yield x;
+		case bool =>
+			yield check_expr(ctx, c.operand, target)?;
+		case void =>
+			yield void;
+		};
 	};
 	const from = match (infer(ctx, c.operand)?) {
 	case let t: *typesys::_type =>
@@ -1220,6 +1245,9 @@ fn check_type_test(
 		report(ctx, pos, "'is' dává bool")?;
 		return;
 	};
+	if (is_union_operand(ctx, t.operand)?) {
+		return check_union_test(ctx, pos, t, expected)?;
+	};
 	const operand = match (nullable_operand(ctx, pos, t.operand)?) {
 	case let x: *expr =>
 		yield x;
@@ -1261,6 +1289,9 @@ fn check_type_assert(
 	a: ast::type_assert,
 	expected: *typesys::_type,
 ) (*expr | void | nomem) = {
+	if (is_union_operand(ctx, a.operand)?) {
+		return check_union_assert(ctx, pos, a, expected)?;
+	};
 	const operand = match (nullable_operand(ctx, pos, a.operand)?) {
 	case let x: *expr =>
 		yield x;

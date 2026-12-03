@@ -86,7 +86,7 @@ export type func_type = struct {
 export type _type = struct {
 	pos: source::pos,
 	repr: (builtin | name | pointer | struct_type | func_type
-		| array_type | slice_type | tuple_type),
+		| array_type | slice_type | tuple_type | union_type),
 };
 
 export type void_literal = void;
@@ -185,6 +185,11 @@ export type cast = struct {
 // "(T1, T2, ...)"
 export type tuple_type = struct {
 	items: []*_type,
+};
+
+// "(T1 | T2 | ...)": tagovaná unie
+export type union_type = struct {
+	members: []*_type,
 };
 
 // "(a, b, ...)" s alespoň dvěma hodnotami

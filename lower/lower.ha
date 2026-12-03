@@ -143,6 +143,14 @@ fn lower_expr(
 		yield lower_cast(bld, e.result, c)?;
 	case let n: check::non_null =>
 		yield lower_non_null(bld, n)?;
+	case let t: check::tagged =>
+		yield lower_tagged(bld, e.result, t)?;
+	case let w: check::widen_union =>
+		yield lower_widen(bld, e.result, w)?;
+	case let t: check::tag_test =>
+		yield lower_tag_test(bld, t)?;
+	case let t: check::tag_assert =>
+		yield lower_tag_assert(bld, e.result, t)?;
 	case let f: check::field_address =>
 		yield lower_field_address(bld, f)?;
 	case let s: check::struct_literal =>
@@ -306,6 +314,137 @@ fn lower_non_null(
 	close_block(bld, ir::jmp { target = ok_label })?;
 	bld.label = ok_label;
 	return value;
+};
+
+// Hodnota člena unie: číslo členu a od posunu UNION_PAYLOAD hodnota.
+fn lower_tagged(
+	bld: *builder,
+	t: *typesys::_type,
+	v: check::tagged,
+) (ir::temp | error | nomem) = {
+	const addr = reserve(bld, t.layout)?;
+	let value: (u64 | ir::temp) = 0u64;
+	if (size_of(v.value.result) == 0) {
+		lower_expr(bld, v.value)?;
+	} else {
+		value = operand(bld, v.value)?;
+	};
+	append(bld.insts, ir::store {
+		class = ir::class::W,
+		bytes = 4,
+		value = v.tag: u64,
+		addr = addr,
+	})?;
+	if (size_of(v.value.result) != 0) {
+		const target = add_offset(bld, addr, typesys::UNION_PAYLOAD)?;
+		store_value(bld, v.value.result, value, target)?;
+	};
+	return addr;
+};
+
+// Menší unie do větší: čísla členů jsou společná, stačí zkopírovat bajty.
+fn lower_widen(
+	bld: *builder,
+	t: *typesys::_type,
+	w: check::widen_union,
+) (ir::temp | error | nomem) = {
+	const source = pointer_operand(bld, w.operand)?;
+	const addr = reserve(bld, t.layout)?;
+	const bytes = size_of(w.operand.result);
+	for (let off = 0z; off < bytes; off += 8) {
+		const from = add_offset(bld, source, off)?;
+		const word = new_temp(bld);
+		append(bld.insts, ir::load {
+			dest = word,
+			class = ir::class::L,
+			bytes = 8,
+			signed = false,
+			addr = from,
+		})?;
+		const to = add_offset(bld, addr, off)?;
+		append(bld.insts, ir::store {
+			class = ir::class::L,
+			bytes = 8,
+			value = word,
+			addr = to,
+		})?;
+	};
+	return addr;
+};
+
+fn load_tag(bld: *builder, u: *check::expr) (ir::temp | error | nomem) = {
+	const addr = pointer_operand(bld, u)?;
+	const tag = new_temp(bld);
+	append(bld.insts, ir::load {
+		dest = tag,
+		class = ir::class::W,
+		bytes = 4,
+		signed = false,
+		addr = addr,
+	})?;
+	return tag;
+};
+
+fn lower_tag_test(
+	bld: *builder,
+	t: check::tag_test,
+) (ir::temp | error | nomem) = {
+	const tag = load_tag(bld, t.operand)?;
+	const dest = new_temp(bld);
+	append(bld.insts, ir::compare {
+		dest = dest,
+		operands = ir::class::W,
+		rel = ir::relation::EQ,
+		left = tag,
+		right = t.tag: u64,
+	})?;
+	return dest;
+};
+
+// "u as T": jiný člen ukončí program voláním abort().
+fn lower_tag_assert(
+	bld: *builder,
+	result: *typesys::_type,
+	t: check::tag_assert,
+) (u64 | ir::temp | void | error | nomem) = {
+	const addr = pointer_operand(bld, t.operand)?;
+	const tag = new_temp(bld);
+	append(bld.insts, ir::load {
+		dest = tag,
+		class = ir::class::W,
+		bytes = 4,
+		signed = false,
+		addr = addr,
+	})?;
+	const differs = new_temp(bld);
+	append(bld.insts, ir::compare {
+		dest = differs,
+		operands = ir::class::W,
+		rel = ir::relation::NE,
+		left = tag,
+		right = t.tag: u64,
+	})?;
+	const fail_label = new_label(bld)?;
+	const ok_label = new_label(bld)?;
+	close_block(bld, ir::jnz {
+		cond = differs,
+		if_true = fail_label,
+		if_false = ok_label,
+	})?;
+	bld.label = fail_label;
+	append(bld.insts, ir::call {
+		symbol = "abort",
+		args = [],
+		result = void,
+		fixed = void,
+	})?;
+	close_block(bld, ir::jmp { target = ok_label })?;
+	bld.label = ok_label;
+	if (size_of(result) == 0) {
+		return void;
+	};
+	const payload = add_offset(bld, addr, typesys::UNION_PAYLOAD)?;
+	return load_value(bld, result, payload)?;
 };
 
 fn lower_cast(
@@ -1632,7 +1771,8 @@ fn size_of(t: *typesys::_type) size = typesys::dealias(t).layout.bytes;
 fn is_aggregate(t: *typesys::_type) bool = {
 	const r = typesys::dealias(t).repr;
 	return r is typesys::struct_type || r is typesys::array_type
-		|| r is typesys::slice_type || is_string(t);
+		|| r is typesys::slice_type || r is typesys::union_type
+		|| is_string(t);
 };
 
 fn is_string(t: *typesys::_type) bool = {
