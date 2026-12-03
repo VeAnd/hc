@@ -326,6 +326,15 @@ export type defer_expr = struct {
 	value: *expr,
 };
 
+// Pomocný příkaz, který parser vkládá do rozepsaného "match": ověří, že
+// případy pokrývají všechny možnosti hodnoty uložené v proměnné subject.
+// Případ null znamená "case null", default "case =>".
+export type match_guard = struct {
+	subject: str,
+	cases: []nullable *_type,
+	has_default: bool,
+};
+
 export type expr = struct {
 	pos: source::pos, // u operátoru jeho pozice
 	repr: (u64 | bool | name | void_literal | string_literal | binary
@@ -336,7 +345,7 @@ export type expr = struct {
 		| tuple_literal | unpack_binding
 		| unary | cast | member
 		| struct_literal | array_literal | indexing | len_expr
-		| slicing),
+		| slicing | match_guard),
 };
 
 export type decl_const = struct {

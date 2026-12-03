@@ -3,6 +3,7 @@ use ascii;
 use ast;
 use lex;
 use source;
+use strconv;
 use strings;
 
 export type parser = struct {
@@ -869,6 +870,9 @@ fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	if (p.tok.kind == lex::kind::SWITCH) {
 		return switch_expr(p);
 	};
+	if (p.tok.kind == lex::kind::MATCH) {
+		return match_expr(p);
+	};
 	if (p.tok.kind == lex::kind::LBRACKET) {
 		return array_literal(p);
 	};
@@ -1157,6 +1161,144 @@ fn switch_expr(p: *parser) (ast::expr | lex::error | nomem) = {
 			value = value,
 			cases = cases,
 		},
+	};
+};
+
+let match_count = 0z;
+
+fn name_expr(pos: source::pos, name: str) (*ast::expr | nomem) = {
+	return alloc(ast::expr {
+		pos = pos,
+		repr = ast::name { ident = alloc([name])? },
+	})?;
+};
+
+// "match (hodnota) { case let x: T => ...; case T => ...; case null => ...;
+// case => ...; }" se rozepíše na
+// "{ const $m = hodnota; <kontrola úplnosti>; yield if ($m is T) {
+// const x = $m as T; ... } else ...; }". Poslední případ je beze zkoušky,
+// protože kontrola úplnosti zaručuje, že platí.
+fn match_expr(p: *parser) (ast::expr | lex::error | nomem) = {
+	const pos = p.tok.pos;
+	want(p, lex::kind::MATCH, "očekáváno 'match'")?;
+	want(p, lex::kind::LPAREN, "očekávána '('")?;
+	const value = alloc(expr(p)?)?;
+	want(p, lex::kind::RPAREN, "očekávána ')'")?;
+	want(p, lex::kind::LBRACE, "očekávána '{'")?;
+	match_count += 1;
+	const subject = strings::concat("$match",
+		strconv::u64tos(match_count))?;
+	let conds: []nullable *ast::expr = [];
+	let bodies: []*ast::expr = [];
+	let kinds: []nullable *ast::_type = [];
+	let has_default = false;
+	for (p.tok.kind == lex::kind::CASE) {
+		const case_pos = p.tok.pos;
+		advance(p)?;
+		if (has_default) {
+			return fail(p, "za 'case =>' už další případ být nemůže");
+		};
+		let items: []*ast::expr = [];
+		let cond: nullable *ast::expr = null;
+		if (p.tok.kind == lex::kind::FAT_ARROW) {
+			has_default = true;
+		} else if (accept(p, lex::kind::NULL)?) {
+			append(kinds, null)?;
+			cond = alloc(ast::expr {
+				pos = case_pos,
+				repr = ast::type_test {
+					operand = name_expr(case_pos, subject)?,
+					_type = null,
+				},
+			})?;
+		} else {
+			let bound = "";
+			if (accept(p, lex::kind::LET)?) {
+				const n = want(p, lex::kind::IDENT,
+					"očekáváno jméno")?;
+				bound = strings::dup(n.text)?;
+				want(p, lex::kind::COLON, "očekávána ':'")?;
+			};
+			const t = type_ref(p)?;
+			append(kinds, t)?;
+			cond = alloc(ast::expr {
+				pos = case_pos,
+				repr = ast::type_test {
+					operand = name_expr(case_pos, subject)?,
+					_type = t,
+				},
+			})?;
+			if (bound != "") {
+				append(items, alloc(ast::expr {
+					pos = case_pos,
+					repr = ast::binding {
+						name = bound,
+						is_const = false,
+						_type = null,
+						init = alloc(ast::expr {
+							pos = case_pos,
+							repr = ast::type_assert {
+								operand = name_expr(case_pos,
+									subject)?,
+								_type = t,
+							},
+						})?,
+					},
+				})?)?;
+			};
+		};
+		want(p, lex::kind::FAT_ARROW, "očekáváno '=>'")?;
+		for (p.tok.kind != lex::kind::CASE
+				&& p.tok.kind != lex::kind::RBRACE) {
+			append(items, alloc(statement(p)?)?)?;
+			want(p, lex::kind::SEMICOLON, "očekáván středník")?;
+		};
+		append(conds, cond)?;
+		append(bodies, alloc(ast::expr {
+			pos = case_pos,
+			repr = ast::block { label = "", exprs = items },
+		})?)?;
+	};
+	want(p, lex::kind::RBRACE, "očekávána '}' nebo 'case'")?;
+	if (len(bodies) == 0) {
+		return fail(p, "'match' potřebuje aspoň jeden případ");
+	};
+	let chain = bodies[len(bodies) - 1];
+	for (let i = len(bodies) - 1; i > 0; i -= 1) {
+		chain = alloc(ast::expr {
+			pos = bodies[i - 1].pos,
+			repr = ast::if_expr {
+				cond = conds[i - 1] as *ast::expr,
+				then = bodies[i - 1],
+				otherwise = chain,
+			},
+		})?;
+	};
+	let outer: []*ast::expr = [];
+	append(outer, alloc(ast::expr {
+		pos = pos,
+		repr = ast::binding {
+			name = subject,
+			is_const = true,
+			_type = null,
+			init = value,
+		},
+	})?)?;
+	append(outer, alloc(ast::expr {
+		pos = pos,
+		repr = ast::match_guard {
+			subject = subject,
+			cases = kinds,
+			has_default = has_default,
+		},
+	})?)?;
+	append(outer, alloc(ast::expr {
+		pos = pos,
+		repr = ast::yield_expr { label = "", value = chain },
+	})?)?;
+	return ast::expr {
+		pos = pos,
+		repr = ast::block { label = "", exprs = outer },
 	};
 };
 

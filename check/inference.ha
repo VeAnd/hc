@@ -287,7 +287,7 @@ fn collect_values(
 	case let y: ast::yield_expr =>
 		match (y.value) {
 		case let v: *ast::expr =>
-			append(out, v)?;
+			collect_yielded(v, out)?;
 		case null => void;
 		};
 	case =>
@@ -296,6 +296,19 @@ fn collect_values(
 			return;
 		};
 		append(out, e)?;
+	};
+};
+
+// Hodnota za "yield": je-li to sama větvená hodnota (jako u rozepsaného
+// "match"), hledají se hodnoty v jejích větvích.
+fn collect_yielded(
+	v: *ast::expr,
+	out: *[]*ast::expr,
+) (void | nomem) = {
+	if (v.repr is ast::if_expr) {
+		collect_values(v, out)?;
+	} else {
+		append(out, v)?;
 	};
 };
 
@@ -308,7 +321,7 @@ fn collect_yields(
 		case let y: ast::yield_expr =>
 			match (y.value) {
 			case let v: *ast::expr =>
-				append(out, v)?;
+				collect_yielded(v, out)?;
 			case null => void;
 			};
 		case let i: ast::if_expr =>

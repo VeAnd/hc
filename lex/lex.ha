@@ -326,6 +326,8 @@ fn keyword(word: str) kind = {
 		yield kind::IS;
 	case "as" =>
 		yield kind::AS;
+	case "match" =>
+		yield kind::MATCH;
 	case =>
 		yield kind::IDENT;
 	};

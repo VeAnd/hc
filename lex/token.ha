@@ -27,6 +27,7 @@ export type kind = enum {
 	NULLABLE,
 	IS,
 	AS,
+	MATCH,
 	// atributy
 	ATTR_SYMBOL, // @symbol
 	// interpunkce

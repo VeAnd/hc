@@ -184,6 +184,15 @@ fn check_yield(
 			return;
 		};
 	};
+	// hodnota, která řízení nikdy nevrátí (všechny větve končí příkazem
+	// return, break apod.), nic neposkytuje, tak se ani "yield" nekoná
+	match (value) {
+	case let v: *expr =>
+		if (v.terminates) {
+			return v;
+		};
+	case null => void;
+	};
 	state.used = true;
 	const t = void_type(ctx)?;
 	return alloc(expr {
@@ -231,6 +240,8 @@ fn check_stmt(
 	case ast::void_literal =>
 		const t = void_type(ctx)?;
 		yield check_constant(ctx, e.pos, void, t)?;
+	case let g: ast::match_guard =>
+		yield check_match_guard(ctx, e.pos, g)?;
 	case =>
 		report(ctx, e.pos, "zahození hodnoty zatím neumím")?;
 		yield void;

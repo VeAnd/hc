@@ -351,3 +351,80 @@ fn check_union_assert(
 		},
 	})?;
 };
+
+// Kontrola úplnosti rozepsaného "match": hodnota uložená v proměnné
+// subject musí mít všechny možnosti pokryté (nebo musí být "case =>").
+fn check_match_guard(
+	ctx: *context,
+	pos: source::pos,
+	g: ast::match_guard,
+) (*expr | void | nomem) = {
+	const id: ast::ident = alloc([g.subject])?;
+	defer free(id);
+	const subject = match (find_variable(ctx, id)?) {
+	case let v: *variable =>
+		yield v;
+	case null =>
+		return; // chyba v hodnotě už byla ohlášena
+	};
+	const t = subject._type;
+	if (typesys::dealias(t).repr is typesys::invalid) {
+		return;
+	};
+	// možnosti: typy členů unie, u nullable ukazatele null a ukazatel
+	let wanted: []nullable *typesys::_type = [];
+	defer free(wanted);
+	match (union_of(t)) {
+	case let u: typesys::union_type =>
+		for (let m .. u.members) {
+			append(wanted, m)?;
+		};
+	case void =>
+		match (nullable_referent(t)) {
+		case let r: *typesys::_type =>
+			append(wanted, null)?;
+			append(wanted, typesys::lookup_pointer(&ctx.store, r)?)?;
+		case void =>
+			report(ctx, pos,
+				"'match' zatím jen nad unií nebo nullable ukazatelem")?;
+			return;
+		};
+	};
+	let covered: []bool = [];
+	defer free(covered);
+	for (let i = 0z; i < len(wanted); i += 1) {
+		append(covered, false)?;
+	};
+	for (let c .. g.cases) {
+		let target: nullable *typesys::_type = null;
+		match (c) {
+		case let w: *ast::_type =>
+			// případné chyby typu ohlásí zkouška případu sama
+			const mark = len(ctx.diags);
+			target = walk_type(ctx, w, false)?;
+			for (len(ctx.diags) > mark) {
+				delete(ctx.diags[len(ctx.diags) - 1]);
+			};
+		case null => void;
+		};
+		for (let i = 0z; i < len(wanted); i += 1) {
+			if (wanted[i] == target) {
+				if (covered[i]) {
+					report(ctx, pos,
+						"tento případ už v 'match' je")?;
+				};
+				covered[i] = true;
+			};
+		};
+	};
+	if (!g.has_default) {
+		for (let i = 0z; i < len(covered); i += 1) {
+			if (!covered[i]) {
+				report(ctx, pos,
+					"'match' nepokrývá všechny možnosti")?;
+				break;
+			};
+		};
+	};
+	return check_constant(ctx, pos, void, void_type(ctx)?)?;
+};
