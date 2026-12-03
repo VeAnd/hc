@@ -86,7 +86,8 @@ export type func_type = struct {
 export type _type = struct {
 	pos: source::pos,
 	repr: (builtin | name | pointer | struct_type | func_type
-		| array_type | slice_type | tuple_type | union_type),
+		| array_type | slice_type | tuple_type | union_type
+		| resolved),
 };
 
 export type void_literal = void;
@@ -185,6 +186,11 @@ export type cast = struct {
 // "(T1, T2, ...)"
 export type tuple_type = struct {
 	items: []*_type,
+};
+
+// Už vyřešený typ, který si kontrola sama vložila do syntaktického stromu.
+export type resolved = struct {
+	value: *opaque,
 };
 
 // "(T1 | T2 | ...)": tagovaná unie
@@ -326,6 +332,13 @@ export type defer_expr = struct {
 	value: *expr,
 };
 
+// "výraz?" (propagate) nebo "výraz!": operand je unie s chybovými členy.
+// "?" chyby vrátí z funkce, "!" na nich ukončí program.
+export type error_check = struct {
+	operand: *expr,
+	propagate: bool,
+};
+
 // Pomocný příkaz, který parser vkládá do rozepsaného "match": ověří, že
 // případy pokrývají všechny možnosti hodnoty uložené v proměnné subject.
 // Případ null znamená "case null", default "case =>".
@@ -345,7 +358,7 @@ export type expr = struct {
 		| tuple_literal | unpack_binding
 		| unary | cast | member
 		| struct_literal | array_literal | indexing | len_expr
-		| slicing | match_guard),
+		| slicing | match_guard | error_check),
 };
 
 export type decl_const = struct {
@@ -364,6 +377,7 @@ export type decl_global = struct {
 export type decl_type = struct {
 	ident: ident,
 	_type: *_type,
+	is_error: bool, // "type e = !T;"
 };
 
 export type decl_func = struct {

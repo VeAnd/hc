@@ -1,6 +1,8 @@
 // Tagované unie "(T1 | T2 | ...)".
 use ast;
 use source;
+use strconv;
+use strings;
 use typesys;
 
 // "T1 | T2": hodnota tagované unie. Tag je číslo člena (typesys::tag_of).
@@ -238,6 +240,9 @@ fn try_members(
 	let found_member: *typesys::_type = expected;
 	let count = 0z;
 	for (let m .. u.members) {
+		if (typesys::is_error(m)) {
+			continue; // chybový typ vyžaduje výslovný převod "x: e"
+		};
 		const mark = len(ctx.diags);
 		match (check_expr(ctx, e, m)?) {
 		case let x: *expr =>
@@ -427,4 +432,194 @@ fn check_match_guard(
 		};
 	};
 	return check_constant(ctx, pos, void, void_type(ctx)?)?;
+};
+
+// Chybové a ostatní členy unie typu t, je-li chybový aspoň jeden.
+fn split_errors(
+	ctx: *context,
+	pos: source::pos,
+	t: *typesys::_type,
+	errors: *[]*typesys::_type,
+	rest: *[]*typesys::_type,
+) (bool | nomem) = {
+	const u = match (union_of(t)) {
+	case let u: typesys::union_type =>
+		yield u;
+	case void =>
+		report(ctx, pos, "'?' a '!' jen u unie s chybovým členem")?;
+		return false;
+	};
+	for (let m .. u.members) {
+		if (typesys::is_error(m)) {
+			append(errors, m)?;
+		} else {
+			append(rest, m)?;
+		};
+	};
+	if (len(errors) == 0) {
+		report(ctx, pos, "unie nemá žádný chybový člen")?;
+		return false;
+	};
+	return true;
+};
+
+// Typ, který zbyde po odebrání chybových členů.
+fn rest_type(
+	ctx: *context,
+	rest: []*typesys::_type,
+) (*typesys::_type | nomem) = {
+	if (len(rest) == 0) {
+		return typesys::lookup_builtin(&ctx.store, ast::builtin::VOID)?;
+	};
+	if (len(rest) == 1) {
+		return rest[0];
+	};
+	return typesys::lookup_union(&ctx.store, alloc(rest...)?)?;
+};
+
+fn infer_error_check(
+	ctx: *context,
+	c: ast::error_check,
+) (*typesys::_type | void | nomem) = {
+	const t = match (infer(ctx, c.operand)?) {
+	case let t: *typesys::_type =>
+		yield t;
+	case void =>
+		return;
+	};
+	let errors: []*typesys::_type = [];
+	let rest: []*typesys::_type = [];
+	defer free(errors);
+	defer free(rest);
+	const mark = len(ctx.diags);
+	const ok = split_errors(ctx, c.operand.pos, t, &errors, &rest)?;
+	for (len(ctx.diags) > mark) {
+		delete(ctx.diags[len(ctx.diags) - 1]);
+	};
+	if (!ok) {
+		return;
+	};
+	return rest_type(ctx, rest)?;
+};
+
+fn resolved_type(
+	pos: source::pos,
+	t: *typesys::_type,
+) (*ast::_type | nomem) = {
+	return alloc(ast::_type {
+		pos = pos,
+		repr = ast::resolved { value = t },
+	})?;
+};
+
+// "x?" a "x!" se rozepíšou na
+// "{ const $q = x; if ($q is E) return $q as E; ...; yield $q as R; }".
+// U "!" se chyby chytí tím, že "$q as R" při chybovém členu ukončí program.
+fn check_error_check(
+	ctx: *context,
+	pos: source::pos,
+	c: ast::error_check,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	const t = match (infer(ctx, c.operand)?) {
+	case let t: *typesys::_type =>
+		yield t;
+	case void =>
+		report(ctx, pos, "typ výrazu nelze odvodit")?;
+		return;
+	};
+	let errors: []*typesys::_type = [];
+	let rest: []*typesys::_type = [];
+	defer free(errors);
+	defer free(rest);
+	if (!split_errors(ctx, c.operand.pos, t, &errors, &rest)?) {
+		return;
+	};
+	hidden_count += 1;
+	const name = strings::concat("$chyba", strconv::u64tos(hidden_count))?;
+	let items: []*ast::expr = [];
+	append(items, alloc(ast::expr {
+		pos = pos,
+		repr = ast::binding {
+			name = name,
+			is_const = true,
+			_type = null,
+			init = c.operand,
+		},
+	})?)?;
+	if (c.propagate) {
+		for (let err .. errors) {
+			const target = resolved_type(pos, err)?;
+			append(items, alloc(ast::expr {
+				pos = pos,
+				repr = ast::if_expr {
+					cond = alloc(ast::expr {
+						pos = pos,
+						repr = ast::type_test {
+							operand = name_ref(pos, name)?,
+							_type = target,
+						},
+					})?,
+					then = alloc(ast::expr {
+						pos = pos,
+						repr = ast::return_expr {
+							value = alloc(ast::expr {
+								pos = pos,
+								repr = ast::type_assert {
+									operand = name_ref(pos, name)?,
+									_type = target,
+								},
+							})?,
+						},
+					})?,
+					otherwise = null,
+				},
+			})?)?;
+		};
+	};
+	// hodnoty ostatních členů: každý člen kromě posledního se zkouší
+	for (let i = 0z; i < len(rest); i += 1) {
+		const target = resolved_type(pos, rest[i])?;
+		const asserted = alloc(ast::expr {
+			pos = pos,
+			repr = ast::type_assert {
+				operand = name_ref(pos, name)?,
+				_type = target,
+			},
+		})?;
+		const give = alloc(ast::expr {
+			pos = pos,
+			repr = ast::yield_expr { label = "", value = asserted },
+		})?;
+		if (i + 1 == len(rest)) {
+			append(items, give)?;
+		} else {
+			append(items, alloc(ast::expr {
+				pos = pos,
+				repr = ast::if_expr {
+					cond = alloc(ast::expr {
+						pos = pos,
+						repr = ast::type_test {
+							operand = name_ref(pos, name)?,
+							_type = target,
+						},
+					})?,
+					then = give,
+					otherwise = null,
+				},
+			})?)?;
+		};
+	};
+	const block = ast::expr {
+		pos = pos,
+		repr = ast::block { label = "", exprs = items },
+	};
+	return check_expr(ctx, &block, expected)?;
+};
+
+fn name_ref(pos: source::pos, name: str) (*ast::expr | nomem) = {
+	return alloc(ast::expr {
+		pos = pos,
+		repr = ast::name { ident = alloc([name])? },
+	})?;
 };

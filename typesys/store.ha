@@ -39,6 +39,7 @@ export type slice_type = struct {
 export type alias_type = struct {
 	name: str,
 	underlying: nullable *_type,
+	is_error: bool, // "type e = !T;"
 };
 
 // Typ funkce.
@@ -245,16 +246,48 @@ export fn lookup_func(
 
 // Každé volání vytvoří nový, odlišný typ. Jméno si store jen půjčuje.
 export fn new_alias(s: *store, name: str) (*_type | nomem) = {
-	return add(s, unknown(), alias_type { name = name, underlying = null });
+	return add(s, unknown(), alias_type {
+		name = name,
+		underlying = null,
+		is_error = false,
+	});
 };
 
 export fn complete_alias(t: *_type, underlying: *_type) void = {
 	match (t.repr) {
 	case let a: alias_type =>
-		t.repr = alias_type { name = a.name, underlying = underlying };
+		t.repr = alias_type {
+			name = a.name,
+			underlying = underlying,
+			is_error = a.is_error,
+		};
 		t.layout = underlying.layout;
 	case =>
 		abort("očekáván alias");
+	};
+};
+
+// Označí alias jako chybový typ ("type e = !T;").
+export fn mark_error(t: *_type) void = {
+	match (t.repr) {
+	case let a: alias_type =>
+		t.repr = alias_type {
+			name = a.name,
+			underlying = a.underlying,
+			is_error = true,
+		};
+	case =>
+		abort("očekáván alias");
+	};
+};
+
+// Je t pojmenovaný chybový typ?
+export fn is_error(t: *_type) bool = {
+	match (t.repr) {
+	case let a: alias_type =>
+		return a.is_error;
+	case =>
+		return false;
 	};
 };
 

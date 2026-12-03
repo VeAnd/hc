@@ -242,6 +242,15 @@ fn check_stmt(
 		yield check_constant(ctx, e.pos, void, t)?;
 	case let g: ast::match_guard =>
 		yield check_match_guard(ctx, e.pos, g)?;
+	case let c: ast::error_check =>
+		// "x?;" zahodí nechybový zbytek, jen když je void
+		const t = match (infer_error_check(ctx, c)?) {
+		case let t: *typesys::_type =>
+			yield t;
+		case void =>
+			return;
+		};
+		yield check_error_check(ctx, e.pos, c, t)?;
 	case =>
 		report(ctx, e.pos, "zahození hodnoty zatím neumím")?;
 		yield void;

@@ -285,6 +285,18 @@ fn check_def_access(
 	case ast::decl_const => void;
 	case ast::decl_global =>
 		return; // chyba v deklaraci už byla ohlášena
+	case ast::decl_type =>
+		// jméno typu, který má jedinou hodnotu void ("type e = !void;")
+		if (!is_void(obj._type) || obj._type != expected) {
+			report(ctx, pos, "jméno typu zde nelze použít jako hodnotu")?;
+			return;
+		};
+		return alloc(expr {
+			pos = pos,
+			result = expected,
+			terminates = false,
+			value = void,
+		})?;
 	case =>
 		report(ctx, pos, "jméno neoznačuje hodnotu")?;
 		return;
@@ -358,6 +370,9 @@ fn infer_constant(
 	match (find_object(ctx, id)?) {
 	case let obj: *object =>
 		if (obj.decl.decl is ast::decl_const && !obj.flexible) {
+			return obj._type;
+		};
+		if (obj.decl.decl is ast::decl_type && is_void(obj._type)) {
 			return obj._type;
 		};
 	case null => void;

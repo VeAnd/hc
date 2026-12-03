@@ -49,6 +49,7 @@ export type kind = enum {
 	EQUAL_EQUAL, // ==
 	FAT_ARROW, // =>
 	EXCLAMATION, // !
+	QUESTION, // ?
 	GREATER, // >
 	GREATER_EQUAL, // >=
 	GREATER_GREATER, // >>

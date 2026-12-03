@@ -12,7 +12,7 @@ use source;
 		pos = source::pos { ... },
 		exported = false,
 		symbol = "",
-		decl = ast::decl_type { ident = id[..], _type = &t },
+		decl = ast::decl_type { ident = id[..], _type = &t, is_error = false },
 	}];
 	let subs = [ast::subunit { imports = [], decls = decls[..] }];
 

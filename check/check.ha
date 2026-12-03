@@ -198,6 +198,9 @@ fn resolve(ctx: *context, obj: *object) (void | nomem) = {
 	case let t: ast::decl_type =>
 		const underlying = walk_type(ctx, t._type, false)?;
 		typesys::complete_alias(obj._type, underlying);
+		if (t.is_error) {
+			typesys::mark_error(obj._type);
+		};
 	case let f: ast::decl_func =>
 		// jen signatura, tělo až ve 3. průchodu
 		obj._type = walk_type(ctx, f.prototype, false)?;
@@ -231,6 +234,8 @@ fn walk_type(
 		yield walk_tuple(ctx, tu)?;
 	case let un: ast::union_type =>
 		yield walk_union(ctx, t.pos, un)?;
+	case let r: ast::resolved =>
+		yield r.value: *typesys::_type;
 	case let a: ast::array_type =>
 		yield walk_array(ctx, a)?;
 	case let s: ast::slice_type =>

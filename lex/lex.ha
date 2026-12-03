@@ -69,6 +69,8 @@ export fn next(l: *lexer) (token | error) = {
 		yield angle(l, '>', kind::GREATER_GREATER,
 			kind::GREATER_GREATER_EQUAL, kind::GREATER,
 			kind::GREATER_EQUAL);
+	case '?' =>
+		yield kind::QUESTION;
 	case '!' =>
 		yield follow(l, '=', kind::NOT_EQUAL, kind::EXCLAMATION);
 	case '&' =>

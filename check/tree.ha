@@ -291,6 +291,13 @@ fn check_func(
 	})?;
 };
 
+// Bloky a větvení předávají očekávaný typ svým hodnotám, převod na unii se
+// tedy dělá až u nich.
+fn passes_expected_down(e: *ast::expr) bool = {
+	return e.repr is ast::block || e.repr is ast::if_expr
+		|| e.repr is ast::switch_expr || e.repr is ast::error_check;
+};
+
 // Zkontroluje výraz proti očekávanému typu. Po chybě vrací void.
 fn check_expr(
 	ctx: *context,
@@ -300,7 +307,7 @@ fn check_expr(
 	if (typesys::dealias(expected).repr is typesys::invalid) {
 		return; // chyba už byla ohlášena
 	};
-	if (is_union(expected)) {
+	if (is_union(expected) && !passes_expected_down(e)) {
 		match (check_to_union(ctx, e, expected)?) {
 		case let x: *expr =>
 			return x;
@@ -402,6 +409,8 @@ fn check_expr(
 		yield check_type_test(ctx, e.pos, t, expected)?;
 	case let a: ast::type_assert =>
 		yield check_type_assert(ctx, e.pos, a, expected)?;
+	case let c: ast::error_check =>
+		yield check_error_check(ctx, e.pos, c, expected)?;
 	case let b: ast::block =>
 		yield check_block(ctx, e.pos, b, current_return(ctx)?, expected)?;
 	case let c: ast::if_expr =>
@@ -973,6 +982,8 @@ fn infer(
 		return typesys::lookup_builtin(&ctx.store, ast::builtin::BOOL)?;
 	case let a: ast::type_assert =>
 		return infer_type(ctx, a._type);
+	case let c: ast::error_check =>
+		return infer_error_check(ctx, c);
 	case let l: ast::struct_literal =>
 		return infer_type(ctx, l._type);
 	case let m: ast::member =>

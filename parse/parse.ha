@@ -308,8 +308,9 @@ fn type_decl(
 	name: ast::ident,
 ) (ast::decl_type | lex::error | nomem) = {
 	want(p, lex::kind::EQUAL, "očekáváno '='")?;
+	const is_error = accept(p, lex::kind::EXCLAMATION)?;
 	const t = type_ref(p)?;
-	return ast::decl_type { ident = name, _type = t };
+	return ast::decl_type { ident = name, _type = t, is_error = is_error };
 };
 
 fn global_decl(
@@ -756,6 +757,16 @@ fn postfix(p: *parser) (ast::expr | lex::error | nomem) = {
 				repr = ast::member {
 					object = object,
 					name = field.text,
+				},
+			};
+		case lex::kind::QUESTION, lex::kind::EXCLAMATION =>
+			const pos = p.tok.pos;
+			const propagate = advance(p)?.kind == lex::kind::QUESTION;
+			result = ast::expr {
+				pos = pos,
+				repr = ast::error_check {
+					operand = alloc(result)?,
+					propagate = propagate,
 				},
 			};
 		case =>

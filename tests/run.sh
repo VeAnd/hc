@@ -171,6 +171,7 @@ run bits 42
 run yields 42
 run unions 42
 run matches 42
+run errors 42
 run defers 42
 run promote 42
 run expand 42
@@ -187,6 +188,7 @@ program exitcode 0
 
 reject unionserr
 reject matcherr
+reject errorserr
 reject answer6
 reject answer7
 reject answer8
