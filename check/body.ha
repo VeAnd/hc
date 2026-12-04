@@ -951,6 +951,12 @@ fn check_call(
 	pos: source::pos,
 	c: ast::call,
 ) (*expr | void | nomem) = {
+	if (is_builtin_call(ctx, c, "alloc")?) {
+		return check_alloc(ctx, pos, c)?;
+	};
+	if (is_builtin_call(ctx, c, "free")?) {
+		return check_free(ctx, pos, c)?;
+	};
 	if (!calls_function_by_name(ctx, c)?) {
 		if (c.callee.repr is ast::name && find_local(ctx,
 				(c.callee.repr as ast::name).ident) == null) {

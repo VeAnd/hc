@@ -143,6 +143,11 @@ fn lower_expr(
 		yield lower_cast(bld, e.result, c)?;
 	case let n: check::non_null =>
 		yield lower_non_null(bld, n)?;
+	case let a: check::alloc_expr =>
+		yield lower_alloc(bld, e.result, a)?;
+	case let f: check::free_expr =>
+		lower_free(bld, f)?;
+		yield void;
 	case let f: check::func_address =>
 		const dest = new_temp(bld);
 		append(bld.insts, ir::symbol_addr {
@@ -321,6 +326,99 @@ fn lower_non_null(
 	close_block(bld, ir::jmp { target = ok_label })?;
 	bld.label = ok_label;
 	return value;
+};
+
+// "alloc(x)": malloc() pro hodnotu, výsledek je "(*T | nomem)". Když malloc()
+// vrátí null, ve výsledku je nomem.
+fn lower_alloc(
+	bld: *builder,
+	t: *typesys::_type,
+	a: check::alloc_expr,
+) (ir::temp | error | nomem) = {
+	const value = operand(bld, a.value)?;
+	const result = reserve(bld, t.layout)?;
+	let args: []ir::arg = [];
+	append(args, ir::arg {
+		class = ir::class::L,
+		value = size_of(a.value.result): u64,
+	})?;
+	const memory = new_temp(bld);
+	append(bld.insts, ir::call {
+		symbol = "malloc",
+		args = args,
+		result = ir::call_result { dest = memory, class = ir::class::L },
+		fixed = void,
+	})?;
+	const is_null = new_temp(bld);
+	append(bld.insts, ir::compare {
+		dest = is_null,
+		operands = ir::class::L,
+		rel = ir::relation::EQ,
+		left = memory,
+		right = 0u64,
+	})?;
+	const fail_label = new_label(bld)?;
+	const ok_label = new_label(bld)?;
+	const done_label = new_label(bld)?;
+	close_block(bld, ir::jnz {
+		cond = is_null,
+		if_true = fail_label,
+		if_false = ok_label,
+	})?;
+	bld.label = fail_label;
+	append(bld.insts, ir::store {
+		class = ir::class::W,
+		bytes = 4,
+		value = a.nomem_tag: u64,
+		addr = result,
+	})?;
+	close_block(bld, ir::jmp { target = done_label })?;
+	bld.label = ok_label;
+	store_value(bld, a.value.result, value, memory)?;
+	append(bld.insts, ir::store {
+		class = ir::class::W,
+		bytes = 4,
+		value = a.pointer_tag: u64,
+		addr = result,
+	})?;
+	const payload = add_offset(bld, result, typesys::UNION_PAYLOAD)?;
+	append(bld.insts, ir::store {
+		class = ir::class::L,
+		bytes = 8,
+		value = memory,
+		addr = payload,
+	})?;
+	close_block(bld, ir::jmp { target = done_label })?;
+	bld.label = done_label;
+	return result;
+};
+
+// "free(p)": free() z knihovny C; u slicu a řetězce se uvolní data, na
+// která ukazuje hlavička.
+fn lower_free(
+	bld: *builder,
+	f: check::free_expr,
+) (void | error | nomem) = {
+	let target = pointer_operand(bld, f.operand)?;
+	if (f.is_header) {
+		const word = new_temp(bld);
+		append(bld.insts, ir::load {
+			dest = word,
+			class = ir::class::L,
+			bytes = 8,
+			signed = false,
+			addr = target,
+		})?;
+		target = word;
+	};
+	let args: []ir::arg = [];
+	append(args, ir::arg { class = ir::class::L, value = target })?;
+	append(bld.insts, ir::call {
+		symbol = "free",
+		args = args,
+		result = void,
+		fixed = void,
+	})?;
 };
 
 // Hodnota člena unie: číslo členu a od posunu UNION_PAYLOAD hodnota.

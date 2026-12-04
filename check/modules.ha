@@ -119,6 +119,9 @@ fn find_object(
 		case null => void;
 		};
 	};
+	if (len(id) == 1 && id[0] == "nomem") {
+		return builtin_nomem(ctx)?;
+	};
 	return null;
 };
 

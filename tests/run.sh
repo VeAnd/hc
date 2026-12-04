@@ -173,6 +173,7 @@ run unions 42
 run matches 42
 run errors 42
 run funcptr 42
+run memory 42
 run defers 42
 run promote 42
 run expand 42
@@ -191,6 +192,7 @@ reject unionserr
 reject matcherr
 reject errorserr
 reject funcptrerr
+reject memoryerr
 reject answer6
 reject answer7
 reject answer8

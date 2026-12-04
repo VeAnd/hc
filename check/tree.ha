@@ -215,7 +215,8 @@ export type expr = struct {
 		| continue_stmt | unary | address | deref | indirect_assign
 		| cast | field_address | struct_literal | element_address
 		| length_of | temporary_address | slice_element | subslice
-		| string_constant | non_null | func_address | tagged | widen_union | tag_test
+		| string_constant | non_null | func_address | alloc_expr | free_expr
+		| tagged | widen_union | tag_test
 		| tag_assert),
 };
 
@@ -1099,6 +1100,12 @@ fn infer_call(
 	ctx: *context,
 	c: ast::call,
 ) (*typesys::_type | void | nomem) = {
+	if (is_builtin_call(ctx, c, "alloc")?) {
+		return infer_alloc(ctx, c)?;
+	};
+	if (is_builtin_call(ctx, c, "free")?) {
+		return typesys::lookup_builtin(&ctx.store, ast::builtin::VOID)?;
+	};
 	if (!calls_function_by_name(ctx, c)?) {
 		match (infer_callee_signature(ctx, c.callee)?) {
 		case let ft: typesys::func_type =>
