@@ -23,7 +23,7 @@ fn builtin_nomem(ctx: *context) (*object | nomem) = {
 	})?;
 	const d = alloc(ast::decl {
 		pos = pos,
-		exported = false,
+		exported = true,
 		symbol = "",
 		decl = ast::decl_type {
 			ident = ident,

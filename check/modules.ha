@@ -220,5 +220,14 @@ fn check_exported_type(ctx: *context, t: *ast::_type) (void | nomem) = {
 		check_exported_type(ctx, a.elem)?;
 	case let s: ast::slice_type =>
 		check_exported_type(ctx, s.elem)?;
+	case let tu: ast::tuple_type =>
+		for (let item .. tu.items) {
+			check_exported_type(ctx, item)?;
+		};
+	case let un: ast::union_type =>
+		for (let m .. un.members) {
+			check_exported_type(ctx, m)?;
+		};
+	case ast::resolved => void;
 	};
 };
