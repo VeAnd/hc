@@ -44,6 +44,11 @@ export type non_null = struct {
 	operand: *expr,
 };
 
+// "&f": adresa funkce
+export type func_address = struct {
+	symbol: str,
+};
+
 export type string_constant = struct {
 	data: str,
 };
@@ -165,7 +170,8 @@ export type access = struct {
 };
 
 export type call = struct {
-	symbol: str,
+	symbol: str, // u volání přes ukazatel prázdný
+	target: nullable *expr, // ukazatel na volanou funkci
 	args: []*expr,
 	// u "..." jako v C počet pevných argumentů, ostatní jsou navíc
 	fixed: (size | void),
@@ -209,7 +215,7 @@ export type expr = struct {
 		| continue_stmt | unary | address | deref | indirect_assign
 		| cast | field_address | struct_literal | element_address
 		| length_of | temporary_address | slice_element | subslice
-		| string_constant | non_null | tagged | widen_union | tag_test
+		| string_constant | non_null | func_address | tagged | widen_union | tag_test
 		| tag_assert),
 };
 
@@ -758,7 +764,12 @@ fn check_address(
 		case let v: *variable =>
 			found = variable_place(ctx, pos, v)?;
 		case null =>
-			report(ctx, pos, ADDRESS_OPERAND)?;
+			match (function_named(ctx, n.ident)?) {
+			case let f: *object =>
+				return check_func_address(ctx, pos, f, expected)?;
+			case null =>
+				report(ctx, pos, ADDRESS_OPERAND)?;
+			};
 		};
 	case let m: ast::member =>
 		found = field_place(ctx, e.pos, m)?;
@@ -1056,7 +1067,12 @@ fn infer_address(
 		case let v: *variable =>
 			return typesys::lookup_pointer(&ctx.store, v._type)?;
 		case null =>
-			return;
+			match (function_named(ctx, n.ident)?) {
+			case let f: *object =>
+				return typesys::lookup_pointer(&ctx.store, f._type)?;
+			case null =>
+				return;
+			};
 		};
 	case ast::member =>
 		return infer_pointer_to(ctx, e);
@@ -1083,15 +1099,15 @@ fn infer_call(
 	ctx: *context,
 	c: ast::call,
 ) (*typesys::_type | void | nomem) = {
-	const id = match (c.callee.repr) {
-	case let n: ast::name =>
-		yield n.ident;
-	case =>
-		return;
+	if (!calls_function_by_name(ctx, c)?) {
+		match (infer_callee_signature(ctx, c.callee)?) {
+		case let ft: typesys::func_type =>
+			return ft.result;
+		case void =>
+			return;
+		};
 	};
-	if (find_local(ctx, id) != null) {
-		return;
-	};
+	const id = (c.callee.repr as ast::name).ident;
 	match (find_object(ctx, id)?) {
 	case let obj: *object =>
 		match (obj._type.repr) {
@@ -1408,4 +1424,84 @@ fn fits(value: (u64 | bool | void), t: *typesys::_type) bool = {
 	case void =>
 		yield b == ast::builtin::VOID;
 	};
+};
+
+// Funkce deklarovaná pod tímto jménem, pokud ho nezastiňuje proměnná.
+fn function_named(
+	ctx: *context,
+	id: ast::ident,
+) (nullable *object | nomem) = {
+	if (find_local(ctx, id) != null) {
+		return null;
+	};
+	match (find_object(ctx, id)?) {
+	case let obj: *object =>
+		if (obj.decl.decl is ast::decl_func) {
+			return obj;
+		};
+	case null => void;
+	};
+	return null;
+};
+
+// "&f": ukazatel na funkci.
+fn check_func_address(
+	ctx: *context,
+	pos: source::pos,
+	f: *object,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	if (!(typesys::dealias(f._type).repr is typesys::func_type)) {
+		return; // chyba v signatuře už byla ohlášena
+	};
+	const pointer = typesys::lookup_pointer(&ctx.store, f._type)?;
+	if (typesys::dealias(expected) != pointer) {
+		report(ctx, pos, "typ ukazatele na funkci neodpovídá")?;
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		terminates = false,
+		value = func_address { symbol = f.symbol },
+	})?;
+};
+
+// Volá se funkce podle jména (a ne přes ukazatel v proměnné nebo výrazu)?
+fn calls_function_by_name(
+	ctx: *context,
+	c: ast::call,
+) (bool | nomem) = {
+	match (c.callee.repr) {
+	case let n: ast::name =>
+		if (find_local(ctx, n.ident) != null) {
+			return false;
+		};
+		return find_object(ctx, n.ident)? is *object;
+	case =>
+		return false;
+	};
+};
+
+// Signatura funkce, na kterou ukazuje hodnota callee.
+fn infer_callee_signature(
+	ctx: *context,
+	callee: *ast::expr,
+) (typesys::func_type | void | nomem) = {
+	const t = match (infer(ctx, callee)?) {
+	case let t: *typesys::_type =>
+		yield t;
+	case void =>
+		return;
+	};
+	match (referent_of(t)) {
+	case let r: *typesys::_type =>
+		match (typesys::dealias(r).repr) {
+		case let ft: typesys::func_type =>
+			return ft;
+		case => void;
+		};
+	case void => void;
+	};
+	return;
 };

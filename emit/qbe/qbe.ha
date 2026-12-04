@@ -63,6 +63,8 @@ fn add_call_types(used: *[]ir::aggregate, i: ir::inst) (void | nomem) = {
 	const c = match (i) {
 	case let c: ir::call =>
 		yield c;
+	case let ci: ir::call_indirect =>
+		yield ci.call;
 	case =>
 		return;
 	};
@@ -305,6 +307,18 @@ fn emit_inst(out: io::handle, i: ir::inst) (void | io::error) = {
 		};
 		fmt::fprintf(out, "call ${}(", c.symbol)?;
 		emit_args(out, c)?;
+		fmt::fprintln(out, ")")?;
+	case let ci: ir::call_indirect =>
+		fmt::fprint(out, "\t")?;
+		match (ci.call.result) {
+		case let r: ir::call_result =>
+			fmt::fprintf(out, "%t{} =", r.dest.id)?;
+			emit_abi(out, r.class)?;
+			fmt::fprint(out, " ")?;
+		case void => void;
+		};
+		fmt::fprintf(out, "call %t{}(", ci.target.id)?;
+		emit_args(out, ci.call)?;
 		fmt::fprintln(out, ")")?;
 	};
 };

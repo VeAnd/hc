@@ -951,18 +951,15 @@ fn check_call(
 	pos: source::pos,
 	c: ast::call,
 ) (*expr | void | nomem) = {
-	const id = match (c.callee.repr) {
-	case let n: ast::name =>
-		yield n.ident;
-	case =>
-		report(ctx, pos, "volat lze jen funkci podle jména")?;
-		return;
+	if (!calls_function_by_name(ctx, c)?) {
+		if (c.callee.repr is ast::name && find_local(ctx,
+				(c.callee.repr as ast::name).ident) == null) {
+			report(ctx, pos, "neznámá funkce")?;
+			return;
+		};
+		return check_indirect_call(ctx, pos, c)?;
 	};
-	// lokální proměnná zastíní funkci stejného jména
-	if (find_local(ctx, id) != null) {
-		report(ctx, pos, "proměnnou nelze volat")?;
-		return;
-	};
+	const id = (c.callee.repr as ast::name).ident;
 	const obj = match (find_object(ctx, id)?) {
 	case let obj: *object =>
 		yield obj;
@@ -996,6 +993,7 @@ fn check_call(
 		terminates = false,
 		value = call {
 			symbol = obj.symbol,
+			target = null,
 			args = args,
 			fixed = c_fixed,
 		},
@@ -1017,4 +1015,47 @@ fn find_local(ctx: *context, id: ast::ident) nullable *variable = {
 
 fn void_type(ctx: *context) (*typesys::_type | nomem) = {
 	return typesys::lookup_builtin(&ctx.store, ast::builtin::VOID);
+};
+
+// Volání přes ukazatel na funkci: "p(1)" nebo "(p as *fn(...) T)(1)".
+fn check_indirect_call(
+	ctx: *context,
+	pos: source::pos,
+	c: ast::call,
+) (*expr | void | nomem) = {
+	const signature = match (infer_callee_signature(ctx, c.callee)?) {
+	case let ft: typesys::func_type =>
+		yield ft;
+	case void =>
+		report(ctx, pos, "volat lze funkci nebo ukazatel na funkci")?;
+		return;
+	};
+	const t = infer(ctx, c.callee)? as *typesys::_type;
+	const target = match (check_expr(ctx, c.callee, t)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	const args = match (check_arguments(ctx, pos, c, signature)?) {
+	case let x: []*expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	const c_fixed: (size | void) =
+		if (signature.variadism == ast::variadism::C)
+			len(signature.params)
+		else void;
+	return alloc(expr {
+		pos = pos,
+		result = signature.result,
+		terminates = false,
+		value = call {
+			symbol = "",
+			target = target,
+			args = args,
+			fixed = c_fixed,
+		},
+	})?;
 };

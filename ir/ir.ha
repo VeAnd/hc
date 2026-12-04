@@ -130,8 +130,15 @@ export type symbol_addr = struct {
 	symbol: str,
 };
 
+// Volání funkce, jejíž adresa je v dočasné hodnotě; symbol ve volání se
+// nepoužívá.
+export type call_indirect = struct {
+	target: temp,
+	call: call,
+};
+
 export type inst = (binary | alloc_slot | load | store | call | compare
-	| symbol_addr | extend | truncate);
+	| symbol_addr | extend | truncate | call_indirect);
 
 // Návrat z funkce, void znamená bez hodnoty.
 export type ret = struct {

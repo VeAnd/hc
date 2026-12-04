@@ -143,6 +143,13 @@ fn lower_expr(
 		yield lower_cast(bld, e.result, c)?;
 	case let n: check::non_null =>
 		yield lower_non_null(bld, n)?;
+	case let f: check::func_address =>
+		const dest = new_temp(bld);
+		append(bld.insts, ir::symbol_addr {
+			dest = dest,
+			symbol = f.symbol,
+		})?;
+		yield dest;
 	case let t: check::tagged =>
 		yield lower_tagged(bld, e.result, t)?;
 	case let w: check::widen_union =>
@@ -1180,6 +1187,12 @@ fn lower_call(
 	t: *typesys::_type,
 	c: check::call,
 ) (ir::temp | void | error | nomem) = {
+	let callee: (ir::temp | void) = void;
+	match (c.target) {
+	case let x: *check::expr =>
+		callee = pointer_operand(bld, x)?;
+	case null => void;
+	};
 	let args: []ir::arg = [];
 	for (let i = 0z; i < len(c.args); i += 1) {
 		const item = c.args[i];
@@ -1195,34 +1208,41 @@ fn lower_call(
 		const class = abi_of(item.result)?;
 		append(args, ir::arg { class = class, value = value })?;
 	};
+	let result: (ir::call_result | void) = void;
+	let normalized: (ir::class | void) = void;
 	match (result_abi(t)?) {
 	case let class: ir::class =>
-		const dest = new_temp(bld);
-		append(bld.insts, ir::call {
-			symbol = c.symbol,
-			args = args,
-			result = ir::call_result { dest = dest, class = class },
-			fixed = c.fixed,
-		})?;
-		// funkce v C nemusí horní bity úzkého výsledku vyplnit
-		return normalize(bld, t, dest);
+		result = ir::call_result { dest = new_temp(bld), class = class };
+		normalized = class;
 	case let shape: ir::aggregate =>
 		// QBE vyhradí pro výsledek místo a dest dostane jeho adresu
-		const dest = new_temp(bld);
-		append(bld.insts, ir::call {
-			symbol = c.symbol,
-			args = args,
-			result = ir::call_result { dest = dest, class = shape },
-			fixed = c.fixed,
+		result = ir::call_result { dest = new_temp(bld), class = shape };
+	case void => void;
+	};
+	const inst = ir::call {
+		symbol = c.symbol,
+		args = args,
+		result = result,
+		fixed = c.fixed,
+	};
+	match (callee) {
+	case let target: ir::temp =>
+		append(bld.insts, ir::call_indirect {
+			target = target,
+			call = inst,
 		})?;
-		return dest;
 	case void =>
-		append(bld.insts, ir::call {
-			symbol = c.symbol,
-			args = args,
-			result = void,
-			fixed = c.fixed,
-		})?;
+		append(bld.insts, inst)?;
+	};
+	match (result) {
+	case let r: ir::call_result =>
+		if (normalized is ir::class) {
+			// funkce v C nemusí horní bity úzkého výsledku vyplnit
+			return normalize(bld, t, r.dest);
+		};
+		return r.dest;
+	case void =>
+		return;
 	};
 };
 

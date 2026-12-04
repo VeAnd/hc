@@ -345,6 +345,21 @@ fn opt_type(p: *parser) (nullable *ast::_type | lex::error | nomem) = {
 
 fn type_ref(p: *parser) (*ast::_type | lex::error | nomem) = {
 	const pos = p.tok.pos;
+	if (accept(p, lex::kind::FN)?) {
+		// "fn(a: int, b: int) int": typ funkce; jména parametrů se
+		// píšou stejně jako v deklaraci
+		want(p, lex::kind::LPAREN, "očekávána '('")?;
+		const (params, variadism) = parameters(p)?;
+		const result = type_ref(p)?;
+		return alloc(ast::_type {
+			pos = pos,
+			repr = ast::func_type {
+				params = params,
+				result = result,
+				variadism = variadism,
+			},
+		})?;
+	};
 	if (p.tok.kind == lex::kind::STRUCT) {
 		return struct_type(p);
 	};
