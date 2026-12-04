@@ -148,6 +148,17 @@ fn lower_expr(
 	case let f: check::free_expr =>
 		lower_free(bld, f)?;
 		yield void;
+	case let a: check::alloc_slice =>
+		yield lower_alloc_slice(bld, e.result, a)?;
+	case let a: check::alloc_fill =>
+		yield lower_alloc_fill(bld, e.result, a)?;
+	case let a: check::append_expr =>
+		yield lower_append(bld, e.result, a)?;
+	case let a: check::insert_expr =>
+		yield lower_insert(bld, e.result, a)?;
+	case let d: check::delete_expr =>
+		lower_delete(bld, d)?;
+		yield void;
 	case let f: check::func_address =>
 		const dest = new_temp(bld);
 		append(bld.insts, ir::symbol_addr {
@@ -419,6 +430,379 @@ fn lower_free(
 		result = void,
 		fixed = void,
 	})?;
+};
+
+fn arith(
+	bld: *builder,
+	op: ir::op,
+	left: (u64 | ir::temp),
+	right: (u64 | ir::temp),
+) (ir::temp | nomem) = {
+	const dest = new_temp(bld);
+	append(bld.insts, ir::binary {
+		dest = dest,
+		class = ir::class::L,
+		op = op,
+		left = left,
+		right = right,
+	})?;
+	return dest;
+};
+
+fn compare_words(
+	bld: *builder,
+	rel: ir::relation,
+	left: (u64 | ir::temp),
+	right: (u64 | ir::temp),
+) (ir::temp | nomem) = {
+	const dest = new_temp(bld);
+	append(bld.insts, ir::compare {
+		dest = dest,
+		operands = ir::class::L,
+		rel = rel,
+		left = left,
+		right = right,
+	})?;
+	return dest;
+};
+
+fn call_libc(
+	bld: *builder,
+	symbol: str,
+	args: []ir::arg,
+	result: (ir::temp | void),
+) (void | nomem) = {
+	append(bld.insts, ir::call {
+		symbol = symbol,
+		args = args,
+		result = match (result) {
+		case let t: ir::temp =>
+			yield ir::call_result { dest = t, class = ir::class::L };
+		case void =>
+			yield void;
+		},
+		fixed = void,
+	})?;
+};
+
+fn move_bytes(
+	bld: *builder,
+	to: (u64 | ir::temp),
+	from: (u64 | ir::temp),
+	bytes: (u64 | ir::temp),
+) (void | nomem) = {
+	let args: []ir::arg = [];
+	append(args, ir::arg { class = ir::class::L, value = to })?;
+	append(args, ir::arg { class = ir::class::L, value = from })?;
+	append(args, ir::arg { class = ir::class::L, value = bytes })?;
+	call_libc(bld, "memmove", args, void)?;
+};
+
+fn store_tag(
+	bld: *builder,
+	addr: ir::temp,
+	tag: u32,
+) (void | nomem) = {
+	append(bld.insts, ir::store {
+		class = ir::class::W,
+		bytes = 4,
+		value = tag: u64,
+		addr = addr,
+	})?;
+};
+
+// Zvětší slice na délku alespoň newlen. Při nezdaru skočí na fail_label,
+// jinak pokračuje v novém bloku. Kapacita se rovná dvojnásobku nové délky.
+fn grow_slice(
+	bld: *builder,
+	header: ir::temp,
+	newlen: ir::temp,
+	elem_size: size,
+	fail_label: str,
+) (void | error | nomem) = {
+	const cap = load_word(bld, header, typesys::SLICE_CAPACITY)?;
+	const too_small = compare_words(bld, ir::relation::UGT, newlen, cap)?;
+	const grow_label = new_label(bld)?;
+	const keep_label = new_label(bld)?;
+	close_block(bld, ir::jnz {
+		cond = too_small,
+		if_true = grow_label,
+		if_false = keep_label,
+	})?;
+	bld.label = grow_label;
+	const newcap = arith(bld, ir::op::MUL, newlen, 2u64)?;
+	const bytes = arith(bld, ir::op::MUL, newcap, elem_size: u64)?;
+	const data = load_word(bld, header, 0)?;
+	let args: []ir::arg = [];
+	append(args, ir::arg { class = ir::class::L, value = data })?;
+	append(args, ir::arg { class = ir::class::L, value = bytes })?;
+	const moved = new_temp(bld);
+	call_libc(bld, "realloc", args, moved)?;
+	const failed = compare_words(bld, ir::relation::EQ, moved, 0u64)?;
+	const store_label = new_label(bld)?;
+	close_block(bld, ir::jnz {
+		cond = failed,
+		if_true = fail_label,
+		if_false = store_label,
+	})?;
+	bld.label = store_label;
+	store_word(bld, header, 0, moved)?;
+	store_word(bld, header, typesys::SLICE_CAPACITY, newcap)?;
+	close_block(bld, ir::jmp { target = keep_label })?;
+	bld.label = keep_label;
+};
+
+// Přečte hodnotu prvku (u agregátu jeho kopii, aby pozdější realloc
+// nezneplatnil adresu).
+fn stable_value(
+	bld: *builder,
+	e: *check::expr,
+) (u64 | ir::temp | error | nomem) = {
+	const v = operand(bld, e)?;
+	if (is_aggregate(e.result)) {
+		const copy = reserve(bld, typesys::dealias(e.result).layout)?;
+		copy_aggregate(bld, e.result, v as ir::temp, copy)?;
+		return copy;
+	};
+	return v;
+};
+
+// "append(s, x)" a "append(s, items...)": výsledek je "(void | nomem)".
+fn lower_append(
+	bld: *builder,
+	t: *typesys::_type,
+	a: check::append_expr,
+) (ir::temp | error | nomem) = {
+	const header = pointer_operand(bld, a.target)?;
+	let single: (u64 | ir::temp) = 0u64;
+	let source: (u64 | ir::temp) = 0u64;
+	let count: (u64 | ir::temp) = 1u64;
+	if (!a.spread) {
+		single = stable_value(bld, a.value)?;
+	} else if (a.is_array) {
+		source = pointer_operand(bld, a.value)?;
+		count = a.length: u64;
+	} else {
+		const other = pointer_operand(bld, a.value)?;
+		source = load_word(bld, other, 0)?;
+		count = load_word(bld, other, typesys::SLICE_LENGTH)?;
+	};
+	const result = reserve(bld, t.layout)?;
+	const length = load_word(bld, header, typesys::SLICE_LENGTH)?;
+	const newlen = arith(bld, ir::op::ADD, length, count)?;
+	const fail_label = new_label(bld)?;
+	const done_label = new_label(bld)?;
+	grow_slice(bld, header, newlen, a.elem_size, fail_label)?;
+	const data = load_word(bld, header, 0)?;
+	const shift = arith(bld, ir::op::MUL, length, a.elem_size: u64)?;
+	const dest = arith(bld, ir::op::ADD, data, shift)?;
+	if (a.spread) {
+		const bytes = arith(bld, ir::op::MUL, count, a.elem_size: u64)?;
+		move_bytes(bld, dest, source, bytes)?;
+	} else {
+		store_value(bld, a.value.result, single, dest)?;
+	};
+	store_word(bld, header, typesys::SLICE_LENGTH, newlen)?;
+	store_tag(bld, result, a.void_tag)?;
+	close_block(bld, ir::jmp { target = done_label })?;
+	bld.label = fail_label;
+	store_tag(bld, result, a.nomem_tag)?;
+	close_block(bld, ir::jmp { target = done_label })?;
+	bld.label = done_label;
+	return result;
+};
+
+// "insert(s[i], x)"
+fn lower_insert(
+	bld: *builder,
+	t: *typesys::_type,
+	a: check::insert_expr,
+) (ir::temp | error | nomem) = {
+	const header = pointer_operand(bld, a.target)?;
+	const index = wide_operand(bld, a.index)?;
+	const value = stable_value(bld, a.value)?;
+	const result = reserve(bld, t.layout)?;
+	const length = load_word(bld, header, typesys::SLICE_LENGTH)?;
+	check_bounds(bld, index, ir::relation::ULE, length)?;
+	const newlen = arith(bld, ir::op::ADD, length, 1u64)?;
+	const fail_label = new_label(bld)?;
+	const done_label = new_label(bld)?;
+	grow_slice(bld, header, newlen, a.elem_size, fail_label)?;
+	const data = load_word(bld, header, 0)?;
+	const shift = arith(bld, ir::op::MUL, index, a.elem_size: u64)?;
+	const slot = arith(bld, ir::op::ADD, data, shift)?;
+	const next = arith(bld, ir::op::ADD, slot, a.elem_size: u64)?;
+	const rest = arith(bld, ir::op::SUB, length, index)?;
+	const bytes = arith(bld, ir::op::MUL, rest, a.elem_size: u64)?;
+	move_bytes(bld, next, slot, bytes)?;
+	store_value(bld, a.value.result, value, slot)?;
+	store_word(bld, header, typesys::SLICE_LENGTH, newlen)?;
+	store_tag(bld, result, a.void_tag)?;
+	close_block(bld, ir::jmp { target = done_label })?;
+	bld.label = fail_label;
+	store_tag(bld, result, a.nomem_tag)?;
+	close_block(bld, ir::jmp { target = done_label })?;
+	bld.label = done_label;
+	return result;
+};
+
+// "delete(s[i])" a "delete(s[a..b])": prvky za smazanými se posunou.
+fn lower_delete(
+	bld: *builder,
+	d: check::delete_expr,
+) (void | error | nomem) = {
+	const header = pointer_operand(bld, d.target)?;
+	const first = wide_operand(bld, d.start)?;
+	let last: (u64 | ir::temp) = 0u64;
+	match (d.end) {
+	case let e: *check::expr =>
+		last = wide_operand(bld, e)?;
+	case null => void;
+	};
+	const length = load_word(bld, header, typesys::SLICE_LENGTH)?;
+	let stop: (u64 | ir::temp) = length;
+	if (d.end is null && !d.to_end) {
+		check_bounds(bld, first, ir::relation::ULT, length)?;
+		stop = arith(bld, ir::op::ADD, first, 1u64)?;
+	} else {
+		if (d.end is *check::expr) {
+			stop = last;
+		};
+		check_bounds(bld, stop, ir::relation::ULE, length)?;
+		check_bounds(bld, first, ir::relation::ULE, stop)?;
+	};
+	const data = load_word(bld, header, 0)?;
+	const from = arith(bld, ir::op::MUL, stop, d.elem_size: u64)?;
+	const to = arith(bld, ir::op::MUL, first, d.elem_size: u64)?;
+	const rest = arith(bld, ir::op::SUB, length, stop)?;
+	const bytes = arith(bld, ir::op::MUL, rest, d.elem_size: u64)?;
+	const dest = arith(bld, ir::op::ADD, data, to)?;
+	const source = arith(bld, ir::op::ADD, data, from)?;
+	move_bytes(bld, dest, source, bytes)?;
+	const removed = arith(bld, ir::op::SUB, stop, first)?;
+	const newlen = arith(bld, ir::op::SUB, length, removed)?;
+	store_word(bld, header, typesys::SLICE_LENGTH, newlen)?;
+};
+
+// "alloc([a, b], n)", "alloc(items...)": nový slice s kopií prvků.
+fn lower_alloc_slice(
+	bld: *builder,
+	t: *typesys::_type,
+	a: check::alloc_slice,
+) (ir::temp | error | nomem) = {
+	let source: (u64 | ir::temp) = 0u64;
+	let count: (u64 | ir::temp) = 0u64;
+	const base = pointer_operand(bld, a.source)?;
+	if (a.is_array) {
+		source = base;
+		count = a.length: u64;
+	} else {
+		source = load_word(bld, base, 0)?;
+		count = load_word(bld, base, typesys::SLICE_LENGTH)?;
+	};
+	let capacity = count;
+	match (a.capacity) {
+	case let e: *check::expr =>
+		capacity = wide_operand(bld, e)?;
+		check_bounds(bld, count, ir::relation::ULE, capacity)?;
+	case null => void;
+	};
+	const result = reserve(bld, t.layout)?;
+	// malloc(0) smí vrátit null, proto se vždy žádá aspoň jeden bajt
+	const bytes_needed = arith(bld, ir::op::MUL, capacity, a.elem_size: u64)?;
+	const empty = compare_words(bld, ir::relation::EQ, bytes_needed, 0u64)?;
+	const extra = extend(bld, ir::class::L, 4, false, empty)?;
+	const request = arith(bld, ir::op::ADD, bytes_needed, extra)?;
+	let args: []ir::arg = [];
+	append(args, ir::arg { class = ir::class::L, value = request })?;
+	const memory = new_temp(bld);
+	call_libc(bld, "malloc", args, memory)?;
+	const failed = compare_words(bld, ir::relation::EQ, memory, 0u64)?;
+	const fail_label = new_label(bld)?;
+	const ok_label = new_label(bld)?;
+	const done_label = new_label(bld)?;
+	close_block(bld, ir::jnz {
+		cond = failed,
+		if_true = fail_label,
+		if_false = ok_label,
+	})?;
+	bld.label = fail_label;
+	store_tag(bld, result, a.nomem_tag)?;
+	close_block(bld, ir::jmp { target = done_label })?;
+	bld.label = ok_label;
+	const bytes = arith(bld, ir::op::MUL, count, a.elem_size: u64)?;
+	move_bytes(bld, memory, source, bytes)?;
+	store_tag(bld, result, a.slice_tag)?;
+	const header = add_offset(bld, result, typesys::UNION_PAYLOAD)?;
+	store_word(bld, header, 0, memory)?;
+	store_word(bld, header, typesys::SLICE_LENGTH, count)?;
+	store_word(bld, header, typesys::SLICE_CAPACITY, capacity)?;
+	close_block(bld, ir::jmp { target = done_label })?;
+	bld.label = done_label;
+	return result;
+};
+
+// "alloc([x...], n)": slice délky i kapacity n, prvky se naplní hodnotou x.
+fn lower_alloc_fill(
+	bld: *builder,
+	t: *typesys::_type,
+	a: check::alloc_fill,
+) (ir::temp | error | nomem) = {
+	const value = stable_value(bld, a.value)?;
+	const count = wide_operand(bld, a.count)?;
+	const result = reserve(bld, t.layout)?;
+	const total = arith(bld, ir::op::MUL, count, a.elem_size: u64)?;
+	const empty = compare_words(bld, ir::relation::EQ, total, 0u64)?;
+	const extra = extend(bld, ir::class::L, 4, false, empty)?;
+	const request = arith(bld, ir::op::ADD, total, extra)?;
+	let args: []ir::arg = [];
+	append(args, ir::arg { class = ir::class::L, value = request })?;
+	const memory = new_temp(bld);
+	call_libc(bld, "malloc", args, memory)?;
+	const failed = compare_words(bld, ir::relation::EQ, memory, 0u64)?;
+	const fail_label = new_label(bld)?;
+	const ok_label = new_label(bld)?;
+	const done_label = new_label(bld)?;
+	close_block(bld, ir::jnz {
+		cond = failed,
+		if_true = fail_label,
+		if_false = ok_label,
+	})?;
+	bld.label = fail_label;
+	store_tag(bld, result, a.nomem_tag)?;
+	close_block(bld, ir::jmp { target = done_label })?;
+	bld.label = ok_label;
+	// čítač cyklu leží ve slotu, protože IR nemá phi
+	const counter = reserve(bld, typesys::layout { bytes = 8, alignment = 8 })?;
+	store_word(bld, counter, 0, 0u64)?;
+	const test_label = new_label(bld)?;
+	const body_label = new_label(bld)?;
+	const end_label = new_label(bld)?;
+	close_block(bld, ir::jmp { target = test_label })?;
+	bld.label = test_label;
+	const i = load_word(bld, counter, 0)?;
+	const more = compare_words(bld, ir::relation::ULT, i, count)?;
+	close_block(bld, ir::jnz {
+		cond = more,
+		if_true = body_label,
+		if_false = end_label,
+	})?;
+	bld.label = body_label;
+	const at = arith(bld, ir::op::MUL, i, a.elem_size: u64)?;
+	const slot = arith(bld, ir::op::ADD, memory, at)?;
+	store_value(bld, a.value.result, value, slot)?;
+	const next = arith(bld, ir::op::ADD, i, 1u64)?;
+	store_word(bld, counter, 0, next)?;
+	close_block(bld, ir::jmp { target = test_label })?;
+	bld.label = end_label;
+	store_tag(bld, result, a.slice_tag)?;
+	const header = add_offset(bld, result, typesys::UNION_PAYLOAD)?;
+	store_word(bld, header, 0, memory)?;
+	store_word(bld, header, typesys::SLICE_LENGTH, count)?;
+	store_word(bld, header, typesys::SLICE_CAPACITY, count)?;
+	close_block(bld, ir::jmp { target = done_label })?;
+	bld.label = done_label;
+	return result;
 };
 
 // Hodnota člena unie: číslo členu a od posunu UNION_PAYLOAD hodnota.

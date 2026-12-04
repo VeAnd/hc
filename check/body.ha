@@ -235,8 +235,18 @@ fn check_stmt(
 		report(ctx, e.pos, "'defer' smí stát jen přímo v bloku")?;
 		yield void;
 	case let c: ast::call =>
-		// výsledek volání se smí zahodit
-		yield check_call(ctx, e.pos, c)?;
+		// výsledek volání se smí zahodit, ale chyba ne
+		const checked = match (check_call(ctx, e.pos, c)?) {
+		case let x: *expr =>
+			yield x;
+		case void =>
+			return;
+		};
+		if (has_error_member(checked.result)) {
+			report(ctx, e.pos, "chybu nelze zahodit, použijte ? nebo !")?;
+			return;
+		};
+		yield checked;
 	case ast::void_literal =>
 		const t = void_type(ctx)?;
 		yield check_constant(ctx, e.pos, void, t)?;
@@ -956,6 +966,15 @@ fn check_call(
 	};
 	if (is_builtin_call(ctx, c, "free")?) {
 		return check_free(ctx, pos, c)?;
+	};
+	if (is_builtin_call(ctx, c, "append")?) {
+		return check_append(ctx, pos, c)?;
+	};
+	if (is_builtin_call(ctx, c, "insert")?) {
+		return check_insert(ctx, pos, c)?;
+	};
+	if (is_builtin_call(ctx, c, "delete")?) {
+		return check_delete(ctx, pos, c)?;
 	};
 	if (!calls_function_by_name(ctx, c)?) {
 		if (c.callee.repr is ast::name && find_local(ctx,

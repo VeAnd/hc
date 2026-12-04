@@ -623,3 +623,20 @@ fn name_ref(pos: source::pos, name: str) (*ast::expr | nomem) = {
 		repr = ast::name { ident = alloc([name])? },
 	})?;
 };
+
+// Obsahuje typ chybový člen (nebo je sám chybový)?
+fn has_error_member(t: *typesys::_type) bool = {
+	if (typesys::is_error(t)) {
+		return true;
+	};
+	match (union_of(t)) {
+	case let u: typesys::union_type =>
+		for (let m .. u.members) {
+			if (typesys::is_error(m)) {
+				return true;
+			};
+		};
+	case void => void;
+	};
+	return false;
+};

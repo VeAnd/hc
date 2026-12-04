@@ -216,6 +216,7 @@ export type expr = struct {
 		| cast | field_address | struct_literal | element_address
 		| length_of | temporary_address | slice_element | subslice
 		| string_constant | non_null | func_address | alloc_expr | free_expr
+		| alloc_slice | alloc_fill | append_expr | insert_expr | delete_expr
 		| tagged | widen_union | tag_test
 		| tag_assert),
 };
@@ -1105,6 +1106,13 @@ fn infer_call(
 	};
 	if (is_builtin_call(ctx, c, "free")?) {
 		return typesys::lookup_builtin(&ctx.store, ast::builtin::VOID)?;
+	};
+	if (is_builtin_call(ctx, c, "delete")?) {
+		return typesys::lookup_builtin(&ctx.store, ast::builtin::VOID)?;
+	};
+	if (is_builtin_call(ctx, c, "append")?
+			|| is_builtin_call(ctx, c, "insert")?) {
+		return status_type(ctx)?;
 	};
 	if (!calls_function_by_name(ctx, c)?) {
 		match (infer_callee_signature(ctx, c.callee)?) {
