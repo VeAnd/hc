@@ -1,3 +1,4 @@
 /hc
 /patch
 /patch/*.patch
+/test/build-dir/build-dir
