@@ -492,3 +492,32 @@ fn infer_index(
 		return;
 	};
 };
+
+// "size(T)": velikost typu v bajtech jako konstanta typu size.
+fn check_size(
+	ctx: *context,
+	pos: source::pos,
+	s: ast::size_expr,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	const t = walk_type(ctx, s._type, false)?;
+	if (typesys::dealias(t).repr is typesys::invalid) {
+		return;
+	};
+	if (is_opaque(t)) {
+		report(ctx, pos, "typ nemá definitní velikost")?;
+		return;
+	};
+	const size_type = typesys::lookup_builtin(&ctx.store,
+		ast::builtin::SIZE)?;
+	if (expected != size_type) {
+		report(ctx, pos, "size(T) má typ size")?;
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = size_type,
+		terminates = false,
+		value = t.layout.bytes: u64,
+	})?;
+};

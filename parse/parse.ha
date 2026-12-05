@@ -282,11 +282,14 @@ fn parameters(
 		};
 		const param = simple_name(p, "očekáváno jméno parametru")?;
 		want(p, lex::kind::COLON, "očekávána ':'")?;
+		// "a: const []u8" je konstantní vazba "a"
+		const is_const = p.tok.kind == lex::kind::CONST;
 		const t = type_ref(p)?;
 		append(params, ast::param {
 			pos = param.pos,
 			name = param.text,
 			_type = t,
+			is_const = is_const,
 		})?;
 		if (accept(p, lex::kind::ELLIPSIS)?) {
 			variadism = ast::variadism::HARE;
@@ -475,6 +478,9 @@ fn opt_type(p: *parser) (nullable *ast::_type | lex::error | nomem) = {
 };
 
 fn type_ref(p: *parser) (*ast::_type | lex::error | nomem) = {
+	// Příznak "const" typu zatím jen přijmeme: typy const se přiřazují jako
+	// typy bez const. U parametru ho přečte parameters().
+	accept(p, lex::kind::CONST)?;
 	const pos = p.tok.pos;
 	if (accept(p, lex::kind::FN)?) {
 		// "fn(a: int, b: int) int": typ funkce; jména parametrů se
@@ -1036,6 +1042,9 @@ fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	if (p.tok.kind == lex::kind::LEN) {
 		return len_expr(p);
 	};
+	if (p.tok.kind == lex::kind::IDENT && p.tok.text == "size") {
+		return size_expr(p);
+	};
 	if (p.tok.kind == lex::kind::STRING) {
 		return string_literal(p);
 	};
@@ -1189,6 +1198,19 @@ fn array_literal(p: *parser) (ast::expr | lex::error | nomem) = {
 	return ast::expr {
 		pos = pos,
 		repr = ast::array_literal { items = items, expand = expand },
+	};
+};
+
+// "size(typ)"
+fn size_expr(p: *parser) (ast::expr | lex::error | nomem) = {
+	const pos = p.tok.pos;
+	advance(p)?;
+	want(p, lex::kind::LPAREN, "očekávána '('")?;
+	const t = type_ref(p)?;
+	want(p, lex::kind::RPAREN, "očekávána ')'")?;
+	return ast::expr {
+		pos = pos,
+		repr = ast::size_expr { _type = t },
 	};
 };
 

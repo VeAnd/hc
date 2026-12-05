@@ -9,7 +9,7 @@ export type expr = struct {
 		| defer_expr | null_literal | type_test | type_assert
 		| tuple_literal | unpack_binding
 		| unary | cast | member
-		| struct_literal | array_literal | indexing | len_expr
+		| struct_literal | array_literal | indexing | len_expr | size_expr
 		| slicing | match_guard | error_check),
 };
 
@@ -201,6 +201,11 @@ export type array_literal = struct {
 export type indexing = struct {
 	object: *expr,
 	index: *expr,
+};
+
+// "size(typ)": velikost typu v bajtech, typ size
+export type size_expr = struct {
+	_type: *_type,
 };
 
 // "len(operand)"

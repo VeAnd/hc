@@ -271,7 +271,7 @@ fn check_func(
 		const target = alloc(variable {
 			name = p.name,
 			_type = t,
-			is_const = false,
+			is_const = p.is_const,
 			is_global = false,
 		})?;
 		append(params, target)?;
@@ -439,6 +439,8 @@ fn check_expr(
 		yield check_slicing_value(ctx, e.pos, s, expected)?;
 	case let l: ast::len_expr =>
 		yield check_len(ctx, e.pos, l.operand, expected)?;
+	case let s: ast::size_expr =>
+		yield check_size(ctx, e.pos, s, expected)?;
 	case =>
 		report(ctx, e.pos, "tento výraz jako hodnotu zatím neumím")?;
 		yield void;
@@ -1006,6 +1008,8 @@ fn infer(
 	case let s: ast::slicing =>
 		return infer_slicing(ctx, s);
 	case ast::len_expr =>
+		return typesys::lookup_builtin(&ctx.store, ast::builtin::SIZE)?;
+	case ast::size_expr =>
 		return typesys::lookup_builtin(&ctx.store, ast::builtin::SIZE)?;
 	case let u: ast::unary =>
 		switch (u.op) {

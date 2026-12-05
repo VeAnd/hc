@@ -328,6 +328,8 @@ fn walk_expr(ctx: *context, e: *ast::expr) (void | nomem) = {
 	case let c: ast::cast =>
 		walk_expr(ctx, c.operand)?;
 		walk_type(ctx, c._type, false)?;
+	case let s: ast::size_expr =>
+		walk_type(ctx, s._type, false)?;
 	case =>
 		report(ctx, e.pos, "v inicializátoru to zatím neumím")?;
 	};

@@ -46,6 +46,7 @@ export type param = struct {
 	pos: source::pos,
 	name: str,
 	_type: *_type,
+	is_const: bool, // "a: const T": parametr je konstantní vazba
 };
 
 // Proměnný počet argumentů
