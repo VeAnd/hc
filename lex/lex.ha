@@ -182,6 +182,9 @@ fn attribute(l: *lexer, pos: source::pos, start: size) (token | error) = {
 		advance(l);
 	};
 	const word = text(l, start);
+	if (word == "@test") {
+		return token { kind = kind::ATTR_TEST, pos = pos, text = word };
+	};
 	if (word != "@symbol") {
 		return source::diag {
 			at = pos,

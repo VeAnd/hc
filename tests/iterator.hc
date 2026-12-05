@@ -1,5 +1,10 @@
 // for-each iterátor: "for (let x => výraz)" běží, dokud výraz nevrátí done.
 // Výsledek 42 znamená, že všechno prošlo; jinak se vrátí chybný součet.
+// Testovací funkce knihovny se při běžném překladu zahodí.
+@test fn ignored() void = {
+	assert(false);
+};
+
 type e = !void;
 
 fn counter(p: *int) (int | done) = {

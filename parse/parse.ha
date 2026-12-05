@@ -136,6 +136,13 @@ fn decl_stmt(
 	p: *parser,
 	u: *ast::subunit,
 ) (void | lex::error | nomem) = {
+	// "@test fn ..." je součástí testů knihovny; při běžném překladu se
+	// přečte a zahodí
+	if (accept(p, lex::kind::ATTR_TEST)?) {
+		let discard = ast::subunit { imports = [], decls = [] };
+		func_decl(p, &discard, false, "")?;
+		return;
+	};
 	const exported = accept(p, lex::kind::EXPORT)?;
 	let symbol = "";
 	if (accept(p, lex::kind::ATTR_SYMBOL)?) {

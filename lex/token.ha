@@ -30,6 +30,7 @@ export type kind = enum {
 	MATCH,
 	// atributy
 	ATTR_SYMBOL, // @symbol
+	ATTR_TEST, // @test
 	// interpunkce
 	AMPERSAND, // &
 	AMPERSAND_EQUAL, // &=

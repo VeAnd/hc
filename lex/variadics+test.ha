@@ -21,8 +21,10 @@ use strings;
 };
 
 @test fn unknown_attributes() void = {
-	let a = init(strings::toutf8("@test"), 0);
+	let a = init(strings::toutf8("@packed"), 0);
 	assert(next(&a) is error);
+	let t = init(strings::toutf8("@test"), 0);
+	assert(next(&t)!.kind == kind::ATTR_TEST);
 	let b = init(strings::toutf8("@ symbol"), 0);
 	assert(next(&b) is error);
 };
