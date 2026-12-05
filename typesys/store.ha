@@ -40,6 +40,7 @@ export type alias_type = struct {
 	name: str,
 	underlying: nullable *_type,
 	is_error: bool, // "type e = !T;"
+	is_enum: bool, // "type e = enum { ... };"
 };
 
 // Typ funkce.
@@ -250,6 +251,7 @@ export fn new_alias(s: *store, name: str) (*_type | nomem) = {
 		name = name,
 		underlying = null,
 		is_error = false,
+		is_enum = false,
 	});
 };
 
@@ -260,6 +262,7 @@ export fn complete_alias(t: *_type, underlying: *_type) void = {
 			name = a.name,
 			underlying = underlying,
 			is_error = a.is_error,
+			is_enum = a.is_enum,
 		};
 		t.layout = underlying.layout;
 	case =>
@@ -275,9 +278,35 @@ export fn mark_error(t: *_type) void = {
 			name = a.name,
 			underlying = a.underlying,
 			is_error = true,
+			is_enum = a.is_enum,
 		};
 	case =>
 		abort("očekáván alias");
+	};
+};
+
+// Označí alias jako výčet ("type e = enum { ... };").
+export fn mark_enum(t: *_type) void = {
+	match (t.repr) {
+	case let a: alias_type =>
+		t.repr = alias_type {
+			name = a.name,
+			underlying = a.underlying,
+			is_error = a.is_error,
+			is_enum = true,
+		};
+	case =>
+		abort("očekáván alias");
+	};
+};
+
+// Je t pojmenovaný výčet?
+export fn is_enum(t: *_type) bool = {
+	match (t.repr) {
+	case let a: alias_type =>
+		return a.is_enum;
+	case =>
+		return false;
 	};
 };
 

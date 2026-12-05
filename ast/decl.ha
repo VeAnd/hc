@@ -17,6 +17,7 @@ export type decl_type = struct {
 	ident: ident,
 	_type: *_type,
 	is_error: bool, // "type e = !T;"
+	is_enum: bool, // "type e = enum { ... };": _type je úložný typ
 };
 
 export type decl_func = struct {

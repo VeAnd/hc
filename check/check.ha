@@ -203,6 +203,13 @@ fn resolve(ctx: *context, obj: *object) (void | nomem) = {
 		if (t.is_error) {
 			typesys::mark_error(obj._type);
 		};
+		if (t.is_enum) {
+			typesys::mark_enum(obj._type);
+			if (!is_integer(underlying) && !is_rune(underlying)) {
+				report(ctx, t._type.pos,
+					"výčet má mít úložný typ celé číslo nebo rune")?;
+			};
+		};
 	case let f: ast::decl_func =>
 		// jen signatura, tělo až ve 3. průchodu
 		obj._type = walk_type(ctx, f.prototype, false)?;

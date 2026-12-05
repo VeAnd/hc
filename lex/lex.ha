@@ -311,6 +311,8 @@ fn keyword(word: str) kind = {
 		yield kind::RETURN;
 	case "struct" =>
 		yield kind::STRUCT;
+	case "enum" =>
+		yield kind::ENUM;
 	case "switch" =>
 		yield kind::SWITCH;
 	case "true" =>

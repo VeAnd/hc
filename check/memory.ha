@@ -29,6 +29,7 @@ fn builtin_nomem(ctx: *context) (*object | nomem) = {
 			ident = ident,
 			_type = written,
 			is_error = true,
+			is_enum = false,
 		},
 	})?;
 	const obj = alloc(object {
@@ -70,6 +71,7 @@ fn builtin_done(ctx: *context) (*object | nomem) = {
 			ident = ident,
 			_type = written,
 			is_error = false,
+			is_enum = false,
 		},
 	})?;
 	const obj = alloc(object {

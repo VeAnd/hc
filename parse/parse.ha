@@ -174,7 +174,7 @@ fn decl_stmt(
 			case lex::kind::DEF =>
 				yield def_decl(p, id)?;
 			case lex::kind::TYPE =>
-				yield type_decl(p, id)?;
+				yield type_decl(p, id, u, exported, pos)?;
 			case =>
 				yield global_decl(p, id,
 					keyword == lex::kind::CONST)?;
@@ -313,11 +313,135 @@ fn def_decl(
 fn type_decl(
 	p: *parser,
 	name: ast::ident,
+	u: *ast::subunit,
+	exported: bool,
+	pos: source::pos,
 ) (ast::decl_type | lex::error | nomem) = {
 	want(p, lex::kind::EQUAL, "očekáváno '='")?;
+	if (p.tok.kind == lex::kind::ENUM) {
+		return enum_decl(p, name, u, exported, pos)?;
+	};
 	const is_error = accept(p, lex::kind::EXCLAMATION)?;
 	const t = type_ref(p)?;
-	return ast::decl_type { ident = name, _type = t, is_error = is_error };
+	return ast::decl_type {
+		ident = name,
+		_type = t,
+		is_error = is_error,
+		is_enum = false,
+	};
+};
+
+// "type e = enum u8 { A, B = 5, C };" Hodnoty se rozloží na konstanty
+// "def e::A: e = 0;" atd. Jméno hodnoty uvnitř výrazu hodnoty označuje dříve
+// zapsanou hodnotu téhož výčtu, proto se zde dopíše jméno výčtu.
+fn enum_decl(
+	p: *parser,
+	name: ast::ident,
+	u: *ast::subunit,
+	exported: bool,
+	pos: source::pos,
+) (ast::decl_type | lex::error | nomem) = {
+	want(p, lex::kind::ENUM, "očekáváno 'enum'")?;
+	let storage: *ast::_type = if (p.tok.kind == lex::kind::LBRACE) {
+		yield alloc(ast::_type {
+			pos = pos,
+			repr = ast::builtin::INT,
+		})?;
+	} else {
+		yield type_ref(p)?;
+	};
+	want(p, lex::kind::LBRACE, "očekávána '{'")?;
+	let seen: []str = [];
+	defer free(seen);
+	let previous: ast::ident = [];
+	for (p.tok.kind != lex::kind::RBRACE) {
+		const member = simple_name(p, "očekáváno jméno hodnoty")?;
+		const full = extend_ident(name, member.text)?;
+		let value = alloc(ast::expr {
+			pos = member.pos,
+			repr = 0u64,
+		})?;
+		if (accept(p, lex::kind::EQUAL)?) {
+			value = alloc(expr(p)?)?;
+			enum_qualify(value, name, seen)?;
+		} else if (len(previous) > 0) {
+			value.repr = ast::binary {
+				op = ast::binop::ADD,
+				left = alloc(ast::expr {
+					pos = member.pos,
+					repr = ast::name { ident = previous },
+				})?,
+				right = alloc(ast::expr {
+					pos = member.pos,
+					repr = 1u64,
+				})?,
+			};
+		};
+		append(u.decls, ast::decl {
+			pos = member.pos,
+			exported = exported,
+			symbol = "",
+			decl = ast::decl_const {
+				ident = full,
+				_type = alloc(ast::_type {
+					pos = member.pos,
+					repr = ast::name { ident = name },
+				})?,
+				init = value,
+			},
+		})?;
+		append(seen, member.text)?;
+		previous = full;
+		if (!accept(p, lex::kind::COMMA)?) {
+			break;
+		};
+	};
+	want(p, lex::kind::RBRACE, "očekávána '}'")?;
+	if (len(seen) == 0) {
+		return fail(p, "výčet musí mít aspoň jednu hodnotu");
+	};
+	return ast::decl_type {
+		ident = name,
+		_type = storage,
+		is_error = false,
+		is_enum = true,
+	};
+};
+
+// Identifikátor s jedním dalším jménem na konci.
+fn extend_ident(id: ast::ident, last: str) (ast::ident | nomem) = {
+	let out: ast::ident = alloc(id...)?;
+	append(out, last)?;
+	return out;
+};
+
+// Jména dříve zapsaných hodnot výčtu uvnitř výrazu se zapíšou celá.
+fn enum_qualify(
+	e: *ast::expr,
+	name: ast::ident,
+	seen: []str,
+) (void | nomem) = {
+	match (e.repr) {
+	case let n: ast::name =>
+		if (len(n.ident) == 1) {
+			for (let s .. seen) {
+				if (s == n.ident[0]) {
+					e.repr = ast::name {
+						ident = extend_ident(name, s)?,
+					};
+					break;
+				};
+			};
+		};
+	case let b: ast::binary =>
+		enum_qualify(b.left, name, seen)?;
+		enum_qualify(b.right, name, seen)?;
+	case let u: ast::unary =>
+		enum_qualify(u.operand, name, seen)?;
+	case let c: ast::cast =>
+		enum_qualify(c.operand, name, seen)?;
+	case => void;
+	};
 };
 
 fn global_decl(

@@ -364,7 +364,7 @@ fn check_expr(
 		};
 	};
 	if (is_integer(expected)) {
-		// užší celé číslo téhož znaménka se povýší na širší
+		// užší celé číslo téhož znaménka se povýší na širší (i hodnota výčtu)
 		match (infer(ctx, e)?) {
 		case let t: *typesys::_type =>
 			if (t != expected && promotable(t, expected)) {
@@ -1186,10 +1186,14 @@ fn unrelated_operands(
 };
 
 // Lze celé číslo typu from povýšit na to? Smí být jen stejně široké nebo
-// užší a musí mít stejné znaménko (int a i32 se tak zaměňují); alias nelze povýšit, na alias ano.
+// užší a musí mít stejné znaménko (int a i32 se tak zaměňují); alias (kromě výčtu) nelze povýšit, na alias (kromě výčtu) ano.
 fn promotable(from: *typesys::_type, to: *typesys::_type) bool = {
-	return from.repr is ast::builtin && is_integer(from)
-		&& is_integer(to) && is_signed(from) == is_signed(to)
+	// výčet se povýší jako jeho úložný typ, ale na výčet se povýšit nedá
+	const base = typesys::dealias(from);
+	return (from.repr is ast::builtin || typesys::is_enum(from))
+		&& base.repr is ast::builtin && is_integer(from)
+		&& is_integer(to) && !typesys::is_enum(to)
+		&& is_signed(from) == is_signed(to)
 		&& from.layout.bytes <= to.layout.bytes;
 };
 

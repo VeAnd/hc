@@ -103,7 +103,7 @@ fn find_object(
 	};
 	for (let i = len(sub.imports); i > 0; i -= 1) {
 		const imp = &sub.imports[i - 1];
-		const wanted = match (imported_name(imp, id)) {
+		const wanted = match (imported_name(imp, id)?) {
 		case let s: str =>
 			yield s;
 		case void =>
@@ -129,34 +129,31 @@ fn find_object(
 };
 
 // Pokud lze jménem "id" přes dané "use" něco označit, vrátí jméno, které
-// se má v modulu hledat.
-fn imported_name(imp: *ast::import, id: ast::ident) (str | void) = {
-	const last = id[len(id) - 1];
+// se má v modulu hledat. Jméno v modulu může mít víc částí, např. hodnota
+// výčtu "typ::HODNOTA".
+fn imported_name(imp: *ast::import, id: ast::ident) (str | void | nomem) = {
 	match (imp.bindings) {
 	case void =>
 		// "use a::b;" zpřístupní "b::x" i "a::b::x"
-		if (len(id) == 2 && id[0] == imp.ident[len(imp.ident) - 1]) {
-			return last;
+		if (len(id) >= 2 && id[0] == imp.ident[len(imp.ident) - 1]) {
+			return strings::join("::", id[1..]...)?;
 		};
-		if (len(id) == len(imp.ident) + 1 && has_prefix(id, imp.ident)) {
-			return last;
+		if (len(id) > len(imp.ident) && has_prefix(id, imp.ident)) {
+			return strings::join("::", id[len(imp.ident)..]...)?;
 		};
 	case let alias: ast::import_alias =>
-		if (len(id) == 2 && id[0] == alias) {
-			return last;
+		if (len(id) >= 2 && id[0] == alias) {
+			return strings::join("::", id[1..]...)?;
 		};
 	case let members: ast::import_members =>
-		if (len(id) == 1) {
-			for (let m .. members) {
-				if (m == last) {
-					return last;
-				};
+		// k vloženému výčtu patří i jeho hodnoty
+		for (let m .. members) {
+			if (m == id[0]) {
+				return strings::join("::", id...)?;
 			};
 		};
 	case ast::import_wildcard =>
-		if (len(id) == 1) {
-			return last;
-		};
+		return strings::join("::", id...)?;
 	};
 };
 
