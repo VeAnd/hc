@@ -42,6 +42,7 @@ fn builtin_nomem(ctx: *context) (*object | nomem) = {
 		global_var = null,
 		constant = void,
 		flexible = false,
+		defaults = [],
 	})?;
 	ctx.nomem_object = obj;
 	return obj;
@@ -84,6 +85,7 @@ fn builtin_done(ctx: *context) (*object | nomem) = {
 		global_var = null,
 		constant = void,
 		flexible = false,
+		defaults = [],
 	})?;
 	ctx.done_object = obj;
 	return obj;

@@ -1004,7 +1004,7 @@ fn check_call(
 	case =>
 		return;
 	};
-	const args = match (check_arguments(ctx, pos, c, signature)?) {
+	const args = match (check_arguments(ctx, pos, c, signature, obj.defaults)?) {
 	case let x: []*expr =>
 		yield x;
 	case void =>
@@ -1064,7 +1064,7 @@ fn check_indirect_call(
 	case void =>
 		return;
 	};
-	const args = match (check_arguments(ctx, pos, c, signature)?) {
+	const args = match (check_arguments(ctx, pos, c, signature, [])?) {
 	case let x: []*expr =>
 		yield x;
 	case void =>

@@ -10,6 +10,7 @@ fn check_arguments(
 	pos: source::pos,
 	c: ast::call,
 	signature: typesys::func_type,
+	defaults: [](u64 | string_constant | void),
 ) ([]*expr | void | nomem) = {
 	const variadism = signature.variadism;
 	// parametry, kterým odpovídá právě jeden argument
@@ -22,8 +23,15 @@ fn check_arguments(
 			"'...' za argumentem patří jen k parametru 'T...'")?;
 		return;
 	};
-	if (len(c.args) < fixed || (variadism == ast::variadism::NONE
-			&& len(c.args) != fixed)) {
+	// vynechat lze jen koncové parametry, které mají výchozí hodnotu
+	let required = fixed;
+	for (required > 0 && required <= len(defaults)
+			&& !(defaults[required - 1] is void)) {
+		required -= 1;
+	};
+	if (len(c.args) < required || (variadism != ast::variadism::C
+			&& variadism != ast::variadism::HARE
+			&& len(c.args) > fixed)) {
 		report(ctx, pos, "nesprávný počet argumentů")?;
 		return;
 	};
@@ -36,6 +44,11 @@ fn check_arguments(
 	let args: []*expr = [];
 	let failed = false;
 	for (let i = 0z; i < fixed; i += 1) {
+		if (i >= len(c.args)) {
+			append(args, default_argument(pos, signature.params[i],
+				defaults[i]))?;
+			continue;
+		};
 		match (check_expr(ctx, c.args[i], signature.params[i])?) {
 		case let x: *expr =>
 			append(args, x)?;
@@ -48,7 +61,8 @@ fn check_arguments(
 	case ast::variadism::HARE =>
 		const rest = if (c.spread)
 			check_spread(ctx, c.args[fixed], signature.params[fixed])?
-		else collect_arguments(ctx, pos, c.args[fixed..],
+		else collect_arguments(ctx, pos,
+			if (len(c.args) > fixed) c.args[fixed..] else [],
 			signature.params[fixed])?;
 		match (rest) {
 		case let x: *expr =>
@@ -219,4 +233,29 @@ fn check_extra(ctx: *context, e: *ast::expr) (*expr | void | nomem) = {
 		return;
 	};
 	return value;
+};
+
+// Hodnota vynechaného argumentu: uložená konstanta výchozí hodnoty.
+fn default_argument(
+	pos: source::pos,
+	t: *typesys::_type,
+	value: (u64 | string_constant | void),
+) *expr = {
+	const node: (u64 | bool | string_constant) = match (value) {
+	case let v: u64 =>
+		if (is_bool(t)) {
+			yield v != 0;
+		};
+		yield v;
+	case let s: string_constant =>
+		yield s;
+	case void =>
+		abort("chybí výchozí hodnota");
+	};
+	return alloc(expr {
+		pos = pos,
+		result = t,
+		terminates = false,
+		value = node,
+	})!;
 };

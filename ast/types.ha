@@ -47,6 +47,7 @@ export type param = struct {
 	name: str,
 	_type: *_type,
 	is_const: bool, // "a: const T": parametr je konstantní vazba
+	default: nullable *expr, // "a: int = 5": hodnota vynechaného argumentu
 };
 
 // Proměnný počet argumentů

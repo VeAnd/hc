@@ -22,6 +22,8 @@ export type object = struct {
 	// "def" z čísla bez přípony a bez zapsaného typu: číslo se
 	// přizpůsobí místu použití, _type je jen výchozí typ podle hodnoty
 	flexible: bool,
+	// u funkce hodnoty vynechaných argumentů podle parametrů, void: bez výchozí
+	defaults: [](u64 | string_constant | void),
 };
 
 export type context = struct {
@@ -96,6 +98,7 @@ fn collect(ctx: *context, sub: *ast::subunit) (void | nomem) = {
 				global_var = null,
 				constant = void,
 				flexible = false,
+				defaults = [],
 			})?;
 			append(ctx.objects, obj)?;
 		case *object =>
@@ -213,6 +216,7 @@ fn resolve(ctx: *context, obj: *object) (void | nomem) = {
 	case let f: ast::decl_func =>
 		// jen signatura, tělo až ve 3. průchodu
 		obj._type = walk_type(ctx, f.prototype, false)?;
+		resolve_defaults(ctx, obj, f)?;
 	};
 	if (obj.decl.exported) {
 		check_exported_decl(ctx, obj.decl)?;
@@ -366,4 +370,55 @@ fn use_name(
 
 fn report(ctx: *context, at: source::pos, msg: str) (void | nomem) = {
 	append(ctx.diags, source::diag { at = at, msg = msg })?;
+};
+
+// Výchozí hodnoty parametrů se vyhodnotí hned při deklaraci funkce, ve
+// jménech jejího souboru a modulu, a uloží se jako konstanty.
+fn resolve_defaults(
+	ctx: *context,
+	obj: *object,
+	f: ast::decl_func,
+) (void | nomem) = {
+	const proto = match (f.prototype.repr) {
+	case let ft: ast::func_type =>
+		yield ft;
+	case =>
+		return;
+	};
+	const signature = match (obj._type.repr) {
+	case let ft: typesys::func_type =>
+		yield ft;
+	case =>
+		return;
+	};
+	let seen = false;
+	for (let i = 0z; i < len(proto.params); i += 1) {
+		const p = &proto.params[i];
+		match (p.default) {
+		case let d: *ast::expr =>
+			seen = true;
+			if (proto.variadism == ast::variadism::HARE
+					&& i == len(proto.params) - 1) {
+				report(ctx, p.pos,
+					"parametr 'T...' nemůže mít výchozí hodnotu")?;
+				append(obj.defaults, void)?;
+				continue;
+			};
+			const before = len(ctx.diags);
+			walk_expr(ctx, d)?;
+			if (len(ctx.diags) != before) {
+				append(obj.defaults, void)?;
+				continue;
+			};
+			append(obj.defaults,
+				constant_init(ctx, d, signature.params[i])?)?;
+		case null =>
+			if (seen && !(proto.variadism == ast::variadism::HARE
+					&& i == len(proto.params) - 1)) {
+				report(ctx, p.pos,
+					"za parametrem s výchozí hodnotou musí všechny mít výchozí hodnotu")?;
+			};
+			append(obj.defaults, void)?;
+		};
+	};
 };

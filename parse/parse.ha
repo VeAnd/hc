@@ -285,11 +285,16 @@ fn parameters(
 		// "a: const []u8" je konstantní vazba "a"
 		const is_const = p.tok.kind == lex::kind::CONST;
 		const t = type_ref(p)?;
+		let default: nullable *ast::expr = null;
+		if (accept(p, lex::kind::EQUAL)?) {
+			default = alloc(expr(p)?)?;
+		};
 		append(params, ast::param {
 			pos = param.pos,
 			name = param.text,
 			_type = t,
 			is_const = is_const,
+			default = default,
 		})?;
 		if (accept(p, lex::kind::ELLIPSIS)?) {
 			variadism = ast::variadism::HARE;
@@ -505,11 +510,15 @@ fn type_ref(p: *parser) (*ast::_type | lex::error | nomem) = {
 	};
 	if (accept(p, lex::kind::LPAREN)?) {
 		let items: []*ast::_type = [];
+		// "...T" rozvine členy unie T; hc rozvíjí vnořené unie vždy, takže
+		// se "..." jen přijme
+		accept(p, lex::kind::ELLIPSIS)?;
 		const first = type_ref(p)?;
 		append(items, first)?;
 		if (p.tok.kind == lex::kind::PIPE) {
 			// "(T1 | T2 | ...)": tagovaná unie
 			for (accept(p, lex::kind::PIPE)?) {
+				accept(p, lex::kind::ELLIPSIS)?;
 				append(items, type_ref(p)?)?;
 			};
 			want(p, lex::kind::RPAREN, "očekávána ')'")?;
