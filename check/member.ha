@@ -329,7 +329,35 @@ fn check_literal(
 	if (failed) {
 		return;
 	};
-	if (len(inits) != count) {
+	if (l.autofill) {
+		const st = typesys::dealias(t).repr as typesys::struct_type;
+		for (let f .. st.fields) {
+			let present = false;
+			for (let i = 0z; i < len(l.fields); i += 1) {
+				if (l.fields[i].name == f.name) {
+					present = true;
+				};
+			};
+			if (present) {
+				continue;
+			};
+			match (default_value(ctx, pos, f._type)?) {
+			case let x: *expr =>
+				append(inits, field_init {
+					off = f.off, value = x, copies = 1,
+				})?;
+			case void =>
+				if (!l.undefined) {
+					report(ctx, pos,
+						"pole nemá výchozí hodnotu")?;
+					failed = true;
+				};
+			};
+		};
+		if (failed) {
+			return;
+		};
+	} else if (len(inits) != count) {
 		report(ctx, pos, "chybí hodnota některého pole")?;
 		return;
 	};

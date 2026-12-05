@@ -1163,7 +1163,16 @@ fn struct_literal(
 	const t = alloc(ast::_type { pos = pos, repr = named(id) })?;
 	want(p, lex::kind::LBRACE, "očekávána '{'")?;
 	let fields: []ast::field_value = [];
+	let autofill = false;
+	let undefined = false;
 	for (true) {
+		if (p.tok.kind == lex::kind::ATTR_UNDEFINED
+				|| p.tok.kind == lex::kind::ELLIPSIS) {
+			undefined = accept(p, lex::kind::ATTR_UNDEFINED)?;
+			want(p, lex::kind::ELLIPSIS, "očekáváno '...'")?;
+			autofill = true;
+			break;
+		};
 		const field = simple_name(p, "očekáváno jméno pole")?;
 		want(p, lex::kind::EQUAL, "očekáváno '='")?;
 		const value = alloc(expr(p)?)?;
@@ -1182,7 +1191,12 @@ fn struct_literal(
 	want(p, lex::kind::RBRACE, "očekávána '}'")?;
 	return ast::expr {
 		pos = pos,
-		repr = ast::struct_literal { _type = t, fields = fields },
+		repr = ast::struct_literal {
+			_type = t,
+			fields = fields,
+			autofill = autofill,
+			undefined = undefined,
+		},
 	};
 };
 
@@ -1247,8 +1261,18 @@ fn block_labeled(
 	want(p, lex::kind::LBRACE, "očekávána '{'")?;
 	let exprs: []*ast::expr = [];
 	for (true) {
-		const item = statement(p)?;
-		append(exprs, alloc(item)?)?;
+		if (p.tok.kind == lex::kind::LET || p.tok.kind == lex::kind::CONST) {
+			// "let a = 1, b = 2;": každá vazba je samostatný výraz
+			const h = parse_head(p)?;
+			append(exprs, alloc(binding_tail(p, h)?)?)?;
+			for (accept(p, lex::kind::COMMA)?) {
+				const next = parse_names(p, h.pos, h.is_const)?;
+				append(exprs, alloc(binding_tail(p, next)?)?)?;
+			};
+		} else {
+			const item = statement(p)?;
+			append(exprs, alloc(item)?)?;
+		};
 		want(p, lex::kind::SEMICOLON, "očekáván středník")?;
 		if (accept(p, lex::kind::RBRACE)?) {
 			break;
@@ -1645,6 +1669,15 @@ type binding_head = struct {
 fn parse_head(p: *parser) (binding_head | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	const is_const = advance(p)?.kind == lex::kind::CONST;
+	return parse_names(p, pos, is_const);
+};
+
+// Jméno nebo n-tice jmen a volitelný typ; "let"/"const" už je přečtené.
+fn parse_names(
+	p: *parser,
+	pos: source::pos,
+	is_const: bool,
+) (binding_head | lex::error | nomem) = {
 	let names: []str = [];
 	if (accept(p, lex::kind::LPAREN)?) {
 		for (true) {

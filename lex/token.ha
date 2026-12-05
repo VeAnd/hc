@@ -32,6 +32,7 @@ export type kind = enum {
 	// atributy
 	ATTR_SYMBOL, // @symbol
 	ATTR_TEST, // @test
+	ATTR_UNDEFINED, // @undefined
 	// interpunkce
 	AMPERSAND, // &
 	AMPERSAND_EQUAL, // &=

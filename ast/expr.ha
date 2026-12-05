@@ -189,6 +189,8 @@ export type field_value = struct {
 export type struct_literal = struct {
 	_type: *_type, // pojmenovaný typ struktury
 	fields: []field_value,
+	autofill: bool, // "...": zbylá pole dostanou výchozí hodnoty
+	undefined: bool, // "@undefined ...": pole bez výchozí hodnoty zůstanou nedefinovaná
 };
 
 // "[1, 2, 3]"
