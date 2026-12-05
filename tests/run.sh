@@ -192,6 +192,7 @@ run sizes 42
 run autofill 42
 run statics 42
 built never 42 tests/never.hc tests/never.c tests/wrap.c
+run unbounded 42
 built build-c 42 tests/names.hc tests/names.c tests/wrap.c
 directory build-dir 42
 run clib 42

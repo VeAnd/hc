@@ -11,6 +11,16 @@ fn walk_array(
 	a: ast::array_type,
 ) (*typesys::_type | nomem) = {
 	const elem = walk_type(ctx, a.elem, false)?;
+	if (a.unbounded) {
+		if (typesys::dealias(elem).repr is typesys::invalid) {
+			return typesys::lookup_invalid(&ctx.store);
+		};
+		if (elem.layout.bytes == 0) {
+			report(ctx, a.elem.pos, "prvek pole musí mít velikost")?;
+			return typesys::lookup_invalid(&ctx.store);
+		};
+		return typesys::lookup_unbounded(&ctx.store, elem);
+	};
 	const length = match (a.length) {
 	case let l: *ast::expr =>
 		yield l;
@@ -72,7 +82,9 @@ fn resolve_unsized(
 	})?;
 	return alloc(ast::_type {
 		pos = written.pos,
-		repr = ast::array_type { length = count, elem = a.elem },
+		repr = ast::array_type {
+			unbounded = false, length = count, elem = a.elem,
+		},
 	})?;
 };
 
@@ -327,6 +339,11 @@ fn check_array_index(
 				report(ctx, e.pos, "index je mimo meze pole")?;
 				return;
 			};
+			if ((c: size) == typesys::UNBOUNDED
+					&& n > ARRAY_LIMIT / (stride: u64)) {
+				report(ctx, e.pos, "index je příliš velký")?;
+				return;
+			};
 		case void =>
 			if (n > ARRAY_LIMIT / (stride: u64)) {
 				report(ctx, e.pos, "index je příliš velký")?;
@@ -379,6 +396,10 @@ fn check_len(
 	};
 	const kind = match (sequence_of(t)) {
 	case let a: typesys::array_type =>
+		if (a.length == typesys::UNBOUNDED) {
+			report(ctx, pos, "len nelze použít na neomezené pole")?;
+			return;
+		};
 		yield a;
 	case let s: typesys::slice_type =>
 		yield s;

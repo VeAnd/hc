@@ -2,7 +2,7 @@ use source;
 
 export type expr = struct {
 	pos: source::pos, // u operátoru jeho pozice
-	repr: (u64 | bool | name | void_literal | string_literal | binary
+	repr: (u64 | bool | name | void_literal | undefined_literal | string_literal | binary
 		| typed_literal | rune_literal
 		| block | return_expr | binding | assign | call | if_expr
 		| for_loop | for_each | break_stmt | continue_stmt | switch_expr | yield_expr
@@ -22,6 +22,9 @@ export type static_expr = struct {
 export type static_binding = struct {
 	binding: binding,
 };
+
+// "@undefined": hodnota libovolného typu s nedefinovaným obsahem
+export type undefined_literal = void;
 
 export type void_literal = void;
 

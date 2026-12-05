@@ -358,6 +358,27 @@ fn check_expr(
 		case void => void;
 		};
 	};
+	if (is_unbounded_pointer(expected)) {
+		// "*[N]T" se bez přetypování změní na "*[*]T"
+		match (infer(ctx, e)?) {
+		case let t: *typesys::_type =>
+			if (t != expected && decays_to_unbounded(t, expected)) {
+				let inner = match (check_expr(ctx, e, t)?) {
+				case let x: *expr =>
+					yield x;
+				case void =>
+					return;
+				};
+				return alloc(expr {
+					pos = e.pos,
+					result = expected,
+					terminates = false,
+					value = cast { operand = inner },
+				})?;
+			};
+		case void => void;
+		};
+	};
 	if (is_nullable(expected)) {
 		// "*T" se bez přetypování povýší na "nullable *T"
 		match (infer(ctx, e)?) {
@@ -412,6 +433,8 @@ fn check_expr(
 		yield check_constant(ctx, e.pos, v, expected)?;
 	case ast::void_literal =>
 		yield check_constant(ctx, e.pos, void, expected)?;
+	case ast::undefined_literal =>
+		yield undefined_value(ctx, e.pos, expected)?;
 	case let s: ast::string_literal =>
 		yield check_string(ctx, e.pos, s, expected)?;
 	case let n: ast::name =>
@@ -748,6 +771,7 @@ fn check_cast(
 	};
 	if (!(is_integer_like(from) && is_integer_like(target))
 			&& !(is_pointer(from) && is_pointer(target))
+			&& !(is_unbounded_pointer(target) && is_slice_of(from, target))
 			&& !((is_pointer(from) || is_nullable(from)) && is_uintptr(target))
 			&& !(is_uintptr(from) && (is_pointer(target) || is_nullable(target)))
 			&& typesys::dealias(from) != typesys::dealias(target)) {
@@ -1432,6 +1456,66 @@ fn is_opaque_pointer(t: *typesys::_type) bool = {
 fn is_scalar(t: *typesys::_type) bool =
 	is_integer(t) || is_bool(t) || is_rune(t) || is_pointer(t)
 		|| is_nullable(t);
+
+// Ukazatel na neomezené pole "*[*]T"?
+fn is_unbounded_pointer(t: *typesys::_type) bool = {
+	match (referent_of(t)) {
+	case let r: *typesys::_type =>
+		match (typesys::dealias(r).repr) {
+		case let a: typesys::array_type =>
+			return a.length == typesys::UNBOUNDED;
+		case => void;
+		};
+	case => void;
+	};
+	return false;
+};
+
+// Je from ukazatel na pole (nebo slice a is_cast) se stejným prvkem?
+fn decays_to_unbounded(from: *typesys::_type, to: *typesys::_type) bool = {
+	if (!is_pointer(from)) {
+		return false;
+	};
+	const a = match (referent_of(from)) {
+	case let r: *typesys::_type =>
+		yield typesys::dealias(r);
+	case => return false;
+	};
+	const b = match (referent_of(to)) {
+	case let r: *typesys::_type =>
+		yield typesys::dealias(r);
+	case => return false;
+	};
+	match (a.repr) {
+	case let x: typesys::array_type =>
+		match (b.repr) {
+		case let y: typesys::array_type =>
+			return x.elem == y.elem;
+		case => void;
+		};
+	case => void;
+	};
+	return false;
+};
+
+// Slice stejných prvků, jaké má neomezené pole za ukazatelem target.
+fn is_slice_of(from: *typesys::_type, target: *typesys::_type) bool = {
+	const s = match (typesys::dealias(from).repr) {
+	case let s: typesys::slice_type =>
+		yield s;
+	case => return false;
+	};
+	match (referent_of(target)) {
+	case let r: *typesys::_type =>
+		match (typesys::dealias(r).repr) {
+		case let a: typesys::array_type =>
+			return a.elem == s.elem;
+		case => void;
+		};
+	case => void;
+	};
+	return false;
+};
 
 fn is_uintptr(t: *typesys::_type) bool = {
 	match (typesys::dealias(t).repr) {

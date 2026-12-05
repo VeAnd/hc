@@ -115,6 +115,10 @@ fn check_slicing(
 	if (failed) {
 		return;
 	};
+	if (count is u64 && (count as u64: size) == typesys::UNBOUNDED && end == null) {
+		report(ctx, pos, "řez neomezeného pole musí mít zadaný konec")?;
+		return;
+	};
 	if (is_reversed(start, end)) {
 		report(ctx, pos, "začátek řezu je za jeho koncem")?;
 		return;

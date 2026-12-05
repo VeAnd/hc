@@ -196,6 +196,24 @@ export fn lookup_union(s: *store, members: []*_type) (*_type | nomem) = {
 
 // Typ prvku musí být dokončený. Prvky leží těsně za sebou, velikost typu
 // už zahrnuje jeho koncové zarovnání.
+// Počet prvků "[*]T": délka neomezeného pole, které smí ležet jen za ukazatelem.
+export def UNBOUNDED: size = ~0z;
+
+// Neomezené pole nemá velikost, jen zarovnání prvku.
+export fn lookup_unbounded(s: *store, elem: *_type) (*_type | nomem) = {
+	for (let t .. s.types) {
+		match (t.repr) {
+		case let other: array_type =>
+			if (other.elem == elem && other.length == UNBOUNDED) {
+				return t;
+			};
+		case => void;
+		};
+	};
+	const shape = layout { bytes = 0, alignment = elem.layout.alignment };
+	return add(s, shape, array_type { elem = elem, length = UNBOUNDED });
+};
+
 export fn lookup_array(
 	s: *store,
 	elem: *_type,

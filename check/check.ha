@@ -322,6 +322,7 @@ fn walk_expr(ctx: *context, e: *ast::expr) (void | nomem) = {
 	case ast::typed_literal => void;
 	case ast::rune_literal => void;
 	case ast::void_literal => void;
+	case ast::undefined_literal => void;
 	case ast::string_literal => void;
 	case let n: ast::name =>
 		use_name(ctx, n.ident, e.pos, false, false)?;

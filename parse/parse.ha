@@ -623,13 +623,25 @@ fn array_type(p: *parser) (*ast::_type | lex::error | nomem) = {
 			repr = ast::slice_type { elem = elem },
 		})?;
 	};
+	if (accept(p, lex::kind::STAR)?) {
+		want(p, lex::kind::RBRACKET, "očekávána ']'")?;
+		const elem = type_ref(p)?;
+		return alloc(ast::_type {
+			pos = pos,
+			repr = ast::array_type {
+				unbounded = true, length = null, elem = elem,
+			},
+		})?;
+	};
 	if (p.tok.kind == lex::kind::IDENT && p.tok.text == "_") {
 		advance(p)?;
 		want(p, lex::kind::RBRACKET, "očekávána ']'")?;
 		const elem = type_ref(p)?;
 		return alloc(ast::_type {
 			pos = pos,
-			repr = ast::array_type { length = null, elem = elem },
+			repr = ast::array_type {
+				unbounded = false, length = null, elem = elem,
+			},
 		})?;
 	};
 	const length = alloc(expr(p)?)?;
@@ -637,7 +649,9 @@ fn array_type(p: *parser) (*ast::_type | lex::error | nomem) = {
 	const elem = type_ref(p)?;
 	return alloc(ast::_type {
 		pos = pos,
-		repr = ast::array_type { length = length, elem = elem },
+		repr = ast::array_type {
+		unbounded = false, length = length, elem = elem,
+	},
 	})?;
 };
 
@@ -1093,6 +1107,15 @@ fn string_literal(p: *parser) (ast::expr | lex::error | nomem) = {
 
 // Číslo, řetězec, true, false, void, jméno, literál struktury nebo pole,
 // len, if, for, blok nebo výraz v závorkách.
+// Hodnota vazby nebo pole struktury: smí to být "@undefined".
+fn initializer(p: *parser) (ast::expr | lex::error | nomem) = {
+	const pos = p.tok.pos;
+	if (accept(p, lex::kind::ATTR_UNDEFINED)?) {
+		return ast::expr { pos = pos, repr = ast::undefined_literal };
+	};
+	return expr(p);
+};
+
 fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	if (p.tok.kind == lex::kind::LBRACE) {
@@ -1245,7 +1268,7 @@ fn struct_literal(
 		};
 		const field = simple_name(p, "očekáváno jméno pole")?;
 		want(p, lex::kind::EQUAL, "očekáváno '='")?;
-		const value = alloc(expr(p)?)?;
+		const value = alloc(initializer(p)?)?;
 		append(fields, ast::field_value {
 			pos = field.pos,
 			name = field.text,
@@ -1798,7 +1821,7 @@ fn binding_tail(
 	h: binding_head,
 ) (ast::expr | lex::error | nomem) = {
 	want(p, lex::kind::EQUAL, "očekáváno '='")?;
-	const value = alloc(expr(p)?)?;
+	const value = alloc(initializer(p)?)?;
 	if (h.tuple) {
 		return ast::expr {
 			pos = h.pos,

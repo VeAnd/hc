@@ -3,6 +3,40 @@ use source;
 use typesys;
 use ast;
 
+// "@undefined": obsah není určený, použije se výchozí hodnota, nebo nuly.
+fn undefined_value(
+	ctx: *context,
+	pos: source::pos,
+	t: *typesys::_type,
+) (*expr | void | nomem) = {
+	if (!is_storable(t)) {
+		report(ctx, pos, "@undefined: hodnotu tohoto typu zatím neumím")?;
+		return;
+	};
+	if (is_bool(t)) {
+		return alloc(expr {
+			pos = pos, result = t, terminates = false, value = false,
+		})?;
+	};
+	if (is_scalar(t)) {
+		return alloc(expr {
+			pos = pos, result = t, terminates = false, value = 0u64,
+		})?;
+	};
+	match (default_value(ctx, pos, t)?) {
+	case let x: *expr =>
+		return x;
+	case void => void;
+	};
+	// agregát bez výchozí hodnoty: bajty zůstanou, jak jsou
+	return alloc(expr {
+		pos = pos,
+		result = t,
+		terminates = false,
+		value = struct_literal { fields = [] },
+	})?;
+};
+
 // Výchozí hodnota typu: nuly, false, prázdný řetězec a řez, null u nullable
 // ukazatele; u struktury a pole hodnoty po složkách. Typy bez výchozí
 // hodnoty (neprázdné ukazatele, tagované unie, funkce) vrátí void.

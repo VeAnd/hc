@@ -436,7 +436,7 @@ fn is_storable(t: *typesys::_type) bool = {
 		};
 		return true;
 	case let a: typesys::array_type =>
-		return is_storable(a.elem);
+		return a.length != typesys::UNBOUNDED && is_storable(a.elem);
 	case typesys::slice_type =>
 		return true;
 	case typesys::invalid =>

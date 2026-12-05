@@ -997,6 +997,16 @@ fn lower_cast(
 	c: check::cast,
 ) (u64 | ir::temp | error | nomem) = {
 	const value = operand(bld, c.operand)?;
+	if (!is_aggregate(t) && typesys::dealias(c.operand.result).repr
+			is typesys::slice_type) {
+		// slice na "*[*]T": ukazatel na data
+		match (value) {
+		case let h: ir::temp =>
+			return load_word(bld, h, 0)?;
+		case u64 =>
+			return "adresa nesmí být konstanta": error;
+		};
+	};
 	if (is_aggregate(t)) {
 		// strukturu a pole lze přetypovat jen na tentýž typ
 		return value;
@@ -1323,7 +1333,9 @@ fn lower_element_address(
 	const index = wide_operand(bld, a.index)?;
 	match (index) {
 	case let t: ir::temp =>
-		check_bounds(bld, t, ir::relation::ULT, a.count)?;
+		if ((a.count: size) != typesys::UNBOUNDED) {
+			check_bounds(bld, t, ir::relation::ULT, a.count)?;
+		};
 	case u64 => void;
 	};
 	return element_offset(bld, base, index, a.stride)?;
@@ -1372,6 +1384,15 @@ fn lower_subslice(
 	case let n: u64 =>
 		length = n;
 		capacity = n;
+		if ((n: size) == typesys::UNBOUNDED) {
+			// konec zadal programátor, kapacita sahá právě k němu
+			match (stop) {
+			case let v: (u64 | ir::temp) =>
+				length = v;
+				capacity = v;
+			case void => void;
+			};
+		};
 	case void =>
 		data = load_word(bld, base, 0)?;
 		length = load_word(bld, base, typesys::SLICE_LENGTH)?;

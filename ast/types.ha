@@ -69,6 +69,7 @@ export type func_type = struct {
 // "[length]elem", délka je konstantní výraz; u "[_]elem" chybí a určí ji
 // literál pole v inicializátoru
 export type array_type = struct {
+	unbounded: bool, // "[*]T"
 	length: nullable *expr,
 	elem: *_type,
 };
