@@ -1128,13 +1128,19 @@ fn loop_expr(p: *parser) (ast::expr | lex::error | nomem) = {
 	if (p.tok.kind == lex::kind::LET || p.tok.kind == lex::kind::CONST) {
 		const h = parse_head(p)?;
 		// "for (let x .. pole)" a "for (let p &.. pole)"
+		// a "for (let x => výraz)"
 		if (p.tok.kind == lex::kind::DOUBLE_DOT
-				|| p.tok.kind == lex::kind::AMPERSAND) {
+				|| p.tok.kind == lex::kind::AMPERSAND
+				|| p.tok.kind == lex::kind::FAT_ARROW) {
 			let kind = ast::each_kind::VALUE;
-			if (accept(p, lex::kind::AMPERSAND)?) {
-				kind = ast::each_kind::POINTER;
+			if (accept(p, lex::kind::FAT_ARROW)?) {
+				kind = ast::each_kind::ITERATOR;
+			} else {
+				if (accept(p, lex::kind::AMPERSAND)?) {
+					kind = ast::each_kind::POINTER;
+				};
+				want(p, lex::kind::DOUBLE_DOT, "očekáváno '..'")?;
 			};
-			want(p, lex::kind::DOUBLE_DOT, "očekáváno '..'")?;
 			const source = alloc(expr(p)?)?;
 			want(p, lex::kind::RPAREN, "očekávána ')'")?;
 			const body = alloc(branch(p)?)?;

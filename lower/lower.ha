@@ -831,7 +831,8 @@ fn lower_tagged(
 	return addr;
 };
 
-// Menší unie do větší: čísla členů jsou společná, stačí zkopírovat bajty.
+// Menší unie do větší (nebo větší do menší, u for-each): čísla členů jsou
+// společná, stačí zkopírovat bajty.
 fn lower_widen(
 	bld: *builder,
 	t: *typesys::_type,
@@ -839,7 +840,10 @@ fn lower_widen(
 ) (ir::temp | error | nomem) = {
 	const source = pointer_operand(bld, w.operand)?;
 	const addr = reserve(bld, t.layout)?;
-	const bytes = size_of(w.operand.result);
+	let bytes = size_of(w.operand.result);
+	if (size_of(t) < bytes) {
+		bytes = size_of(t);
+	};
 	for (let off = 0z; off < bytes; off += 8) {
 		const from = add_offset(bld, source, off)?;
 		const word = new_temp(bld);

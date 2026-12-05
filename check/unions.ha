@@ -11,7 +11,8 @@ export type tagged = struct {
 	value: *expr,
 };
 
-// Hodnota unie převedená na větší unii, která má všechny její členy.
+// Hodnota unie převedená na větší unii, která má všechny její členy (nebo,
+// u for-each, na menší unii bez členu done).
 export type widen_union = struct {
 	operand: *expr,
 };
@@ -330,6 +331,31 @@ fn check_union_assert(
 ) (*expr | void | nomem) = {
 	const ot = infer(ctx, a.operand)? as *typesys::_type;
 	const u = union_of(ot) as typesys::union_type;
+	// Cyklus for-each zužuje unii o člen done: v typu, který kontrola vložila
+	// sama, jde o menší unii a hodnota se jen zkopíruje.
+	if (a._type.repr is ast::resolved) {
+		const narrow = walk_type(ctx, a._type, false)?;
+		match (union_of(narrow)) {
+		case let nu: typesys::union_type =>
+			if (!is_subset(nu, u) || narrow != expected) {
+				report(ctx, pos, "hodnota neodpovídá typu")?;
+				return;
+			};
+			const operand = match (check_expr(ctx, a.operand, ot)?) {
+			case let x: *expr =>
+				yield x;
+			case void =>
+				return;
+			};
+			return alloc(expr {
+				pos = pos,
+				result = narrow,
+				terminates = false,
+				value = widen_union { operand = operand },
+			})?;
+		case void => void;
+		};
+	};
 	const target = match (union_target(ctx, pos, u, a._type)?) {
 	case let x: *typesys::_type =>
 		yield x;

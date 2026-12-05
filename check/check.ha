@@ -40,6 +40,7 @@ export type context = struct {
 	modules: []*module, // zkontrolované moduly, na které lze odkázat
 	sub: nullable *ast::subunit, // soubor, jehož jména se právě hledají
 	nomem_object: nullable *object, // vestavěný chybový typ nomem
+	done_object: nullable *object, // vestavěný typ done
 };
 
 // Zkontroluje jeden modul, tj. všechny jeho subunits dohromady. Moduly, na

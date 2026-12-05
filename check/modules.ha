@@ -122,6 +122,9 @@ fn find_object(
 	if (len(id) == 1 && id[0] == "nomem") {
 		return builtin_nomem(ctx)?;
 	};
+	if (len(id) == 1 && id[0] == "done") {
+		return builtin_done(ctx)?;
+	};
 	return null;
 };
 

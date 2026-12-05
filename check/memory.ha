@@ -46,6 +46,47 @@ fn builtin_nomem(ctx: *context) (*object | nomem) = {
 	return obj;
 };
 
+// "done" je vestavěný typ "type done = void;" pro konec iterace for-each.
+fn builtin_done(ctx: *context) (*object | nomem) = {
+	match (ctx.done_object) {
+	case let obj: *object =>
+		return obj;
+	case null => void;
+	};
+	const t = typesys::new_alias(&ctx.store, "done")?;
+	typesys::complete_alias(t,
+		typesys::lookup_builtin(&ctx.store, ast::builtin::VOID)?);
+	const pos = source::pos { file = 0, line = 0, col = 0 };
+	const ident: ast::ident = alloc(["done"])?;
+	const written = alloc(ast::_type {
+		pos = pos,
+		repr = ast::builtin::VOID,
+	})?;
+	const d = alloc(ast::decl {
+		pos = pos,
+		exported = true,
+		symbol = "",
+		decl = ast::decl_type {
+			ident = ident,
+			_type = written,
+			is_error = false,
+		},
+	})?;
+	const obj = alloc(object {
+		name = "done",
+		symbol = "done",
+		decl = d,
+		sub = alloc(ast::subunit { imports = [], decls = [] })?,
+		status = status::DONE,
+		_type = t,
+		global_var = null,
+		constant = void,
+		flexible = false,
+	})?;
+	ctx.done_object = obj;
+	return obj;
+};
+
 // "alloc(x)": hodnota se zkopíruje do nové paměti; výsledek je
 // "(*T | nomem)". Tagy členů jsou předem vypočtené pro lowering.
 export type alloc_expr = struct {

@@ -27,6 +27,9 @@ fn check_for_each(
 			"for-each vyžaduje pole nebo slice")?;
 		return;
 	};
+	if (f.kind == ast::each_kind::ITERATOR) {
+		return check_each_iterator(ctx, pos, f, result, t)?;
+	};
 	let is_array = false;
 	match (sequence_of(t)) {
 	case typesys::array_type =>
@@ -84,27 +87,7 @@ fn check_for_each(
 			},
 		})?;
 	};
-	let binding: *ast::expr = if (f.tuple) {
-		yield alloc(ast::expr {
-			pos = pos,
-			repr = ast::unpack_binding {
-				names = f.names,
-				is_const = f.is_const,
-				_type = f._type,
-				init = value,
-			},
-		})?;
-	} else {
-		yield alloc(ast::expr {
-			pos = pos,
-			repr = ast::binding {
-				name = f.names[0],
-				is_const = f.is_const,
-				_type = f._type,
-				init = value,
-			},
-		})?;
-	};
+	const binding = each_user_binding(pos, f, value)?;
 	const body = alloc(ast::expr {
 		pos = pos,
 		repr = ast::block {
@@ -213,4 +196,126 @@ fn has_address(e: *ast::expr) bool = {
 	case =>
 		return false;
 	};
+};
+
+// "for (let x => výraz) tělo" se rozepíše na
+//
+//	for (true) { let $v = výraz; if ($v is done) { break; }; let x = $v as T;
+//		tělo }
+//
+// kde T je unie bez členu done, nebo její jediný zbývající člen.
+fn check_each_iterator(
+	ctx: *context,
+	pos: source::pos,
+	f: ast::for_each,
+	result: *typesys::_type,
+	t: *typesys::_type,
+) (*expr | void | nomem) = {
+	const done_t = builtin_done(ctx)?._type;
+	let rest: []*typesys::_type = [];
+	defer free(rest);
+	let found = false;
+	match (typesys::dealias(t).repr) {
+	case let u: typesys::union_type =>
+		for (let i = 0z; i < len(u.members); i += 1) {
+			if (u.members[i] == done_t) {
+				found = true;
+			} else {
+				append(rest, u.members[i])?;
+			};
+		};
+	case => void;
+	};
+	if (!found || len(rest) == 0) {
+		report(ctx, f.source.pos,
+			"výraz musí mít typ unie s členem done a dalším členem")?;
+		return;
+	};
+	let item = rest[0];
+	if (len(rest) > 1) {
+		item = typesys::lookup_union(&ctx.store, rest)?;
+	};
+
+	const subject = each_name(pos, "$v")?;
+	const finish = alloc(ast::expr {
+		pos = pos,
+		repr = ast::block {
+			label = "",
+			exprs = alloc([alloc(ast::expr {
+				pos = pos,
+				repr = ast::break_stmt { label = "" },
+			})?]...)?,
+		},
+	})?;
+	const test = alloc(ast::expr {
+		pos = pos,
+		repr = ast::if_expr {
+			cond = alloc(ast::expr {
+				pos = pos,
+				repr = ast::type_test {
+					operand = subject,
+					_type = resolved_type(pos, done_t)?,
+				},
+			})?,
+			then = finish,
+			otherwise = null,
+		},
+	})?;
+	const value = alloc(ast::expr {
+		pos = pos,
+		repr = ast::type_assert {
+			operand = each_name(pos, "$v")?,
+			_type = resolved_type(pos, item)?,
+		},
+	})?;
+	const binding = each_user_binding(pos, f, value)?;
+	const body = alloc(ast::expr {
+		pos = pos,
+		repr = ast::block {
+			label = "",
+			exprs = alloc([
+				each_binding(pos, "$v", f.source, true)?,
+				test, binding, f.body,
+			]...)?,
+		},
+	})?;
+	const loop = ast::expr {
+		pos = pos,
+		repr = ast::for_loop {
+			label = f.label,
+			init = null,
+			cond = alloc(ast::expr { pos = pos, repr = true })?,
+			after = null,
+			body = body,
+		},
+	};
+	return check_stmt(ctx, &loop, result)?;
+};
+
+// Vazba proměnné nebo n-tice z těla cyklu.
+fn each_user_binding(
+	pos: source::pos,
+	f: ast::for_each,
+	value: *ast::expr,
+) (*ast::expr | nomem) = {
+	if (f.tuple) {
+		return alloc(ast::expr {
+			pos = pos,
+			repr = ast::unpack_binding {
+				names = f.names,
+				is_const = f.is_const,
+				_type = f._type,
+				init = value,
+			},
+		})?;
+	};
+	return alloc(ast::expr {
+		pos = pos,
+		repr = ast::binding {
+			name = f.names[0],
+			is_const = f.is_const,
+			_type = f._type,
+			init = value,
+		},
+	})?;
 };

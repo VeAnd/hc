@@ -182,6 +182,7 @@ run labels 42
 run nullable 42
 run tuples 42
 run foreach 42
+run iterator 42
 modules modules 42
 modules wildcard 42
 built build-modules 42 tests/modules.hc tests/wrap.c

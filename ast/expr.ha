@@ -92,6 +92,7 @@ export type continue_stmt = struct {
 export type each_kind = enum {
 	VALUE, // "for (let x .. pole)"
 	POINTER, // "for (let p &.. pole)"
+	ITERATOR, // "for (let x => výraz)"
 };
 
 // "for (let x .. pole) tělo": kontrola ho rozepíše na obyčejné "for".
