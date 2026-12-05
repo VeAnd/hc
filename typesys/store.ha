@@ -15,6 +15,7 @@ export type field = struct {
 
 export type struct_type = struct {
 	fields: []field,
+	packed: bool, // "@packed": bez mezer mezi poli, zarovnání 1
 };
 
 export type array_type = struct {
@@ -116,11 +117,18 @@ fn lookup_pointer_kind(
 };
 
 // Přebírá vlastnictví fields. Typy polí kromě ukazatelů musí být dokončené.
-export fn lookup_struct(s: *store, fields: []field) (*_type | nomem) = {
+export fn lookup_struct(s: *store, fields: []field) (*_type | nomem) =
+	lookup_struct_packed(s, fields, false);
+
+export fn lookup_struct_packed(
+	s: *store,
+	fields: []field,
+	packed: bool,
+) (*_type | nomem) = {
 	for (let t .. s.types) {
 		match (t.repr) {
 		case let other: struct_type =>
-			if (same_fields(other.fields, fields)) {
+			if (other.packed == packed && same_fields(other.fields, fields)) {
 				free(fields);
 				return t;
 			};
@@ -129,10 +137,13 @@ export fn lookup_struct(s: *store, fields: []field) (*_type | nomem) = {
 	};
 	let shape = unknown();
 	for (let f &.. fields) {
-		f.off = add_field(&shape, f._type.layout);
+		const member = if (packed) layout {
+			bytes = f._type.layout.bytes, alignment = 1,
+		} else f._type.layout;
+		f.off = add_field(&shape, member);
 	};
 	finish_struct(&shape);
-	return add(s, shape, struct_type { fields = fields });
+	return add(s, shape, struct_type { fields = fields, packed = packed });
 };
 
 // Číslo, kterým se v tagované unii značí člen t: jeho pořadí ve store plus

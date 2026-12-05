@@ -157,7 +157,10 @@ export type jnz = struct {
 	if_false: str,
 };
 
-export type jump = (ret | jmp | jnz);
+// Konec toku řízení: za voláním funkce, která se nevrací.
+export type hlt = void;
+
+export type jump = (ret | jmp | jnz | hlt);
 
 export type block = struct {
 	label: str,

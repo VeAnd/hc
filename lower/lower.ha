@@ -265,7 +265,12 @@ fn lower_expr(
 		lower_indirect_assign(bld, a)?;
 		yield void;
 	case let c: check::call =>
-		yield lower_call(bld, e.result, c)?;
+		const r = lower_call(bld, e.result, c)?;
+		if (e.terminates) {
+			// volaná funkce se nevrací (typ "never")
+			close_block(bld, ir::hlt)?;
+		};
+		yield r;
 	case let b: check::block =>
 		yield lower_block(bld, e, b)?;
 	case let b: check::binding =>
@@ -2378,7 +2383,7 @@ fn result_class(t: *typesys::_type) (ir::class | void | error) = {
 	case typesys::pointer_type =>
 		return ir::class::L;
 	case let b: ast::builtin =>
-		if (b == ast::builtin::VOID) {
+		if (b == ast::builtin::VOID || b == ast::builtin::NEVER) {
 			return;
 		};
 		if (b != ast::builtin::STR) {

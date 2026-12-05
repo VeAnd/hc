@@ -265,7 +265,7 @@ fn check_func(
 	const mark = len(ctx.scope);
 	defer delete(ctx.scope[mark..]);
 
-	if (!fits(void, result) && !is_storable(result)) {
+	if (!fits(void, result) && !is_storable(result) && !is_never(result)) {
 		report(ctx, obj.decl.pos,
 			"výsledek tohoto typu zatím neumím")?;
 	};
@@ -295,8 +295,13 @@ fn check_func(
 	defer ctx.ret = null;
 	match (f.body) {
 	case let e: *ast::expr =>
-		match (check_body(ctx, e, result)?) {
+		const expected = if (is_never(result)) void_type(ctx)? else result;
+		match (check_body(ctx, e, expected)?) {
 		case let checked: *expr =>
+			if (is_never(result) && !checked.terminates) {
+				report(ctx, e.pos,
+					"funkce s typem 'never' se nesmí vrátit")?;
+			};
 			body = checked;
 		case void => void;
 		};
@@ -743,6 +748,8 @@ fn check_cast(
 	};
 	if (!(is_integer_like(from) && is_integer_like(target))
 			&& !(is_pointer(from) && is_pointer(target))
+			&& !((is_pointer(from) || is_nullable(from)) && is_uintptr(target))
+			&& !(is_uintptr(from) && (is_pointer(target) || is_nullable(target)))
 			&& typesys::dealias(from) != typesys::dealias(target)) {
 		report(ctx, pos, "takto přetypovat nelze")?;
 		return;
@@ -1425,6 +1432,15 @@ fn is_opaque_pointer(t: *typesys::_type) bool = {
 fn is_scalar(t: *typesys::_type) bool =
 	is_integer(t) || is_bool(t) || is_rune(t) || is_pointer(t)
 		|| is_nullable(t);
+
+fn is_uintptr(t: *typesys::_type) bool = {
+	match (typesys::dealias(t).repr) {
+	case let b: ast::builtin =>
+		return b == ast::builtin::UINTPTR;
+	case => void;
+	};
+	return false;
+};
 
 fn is_rune(t: *typesys::_type) bool = {
 	match (typesys::dealias(t).repr) {

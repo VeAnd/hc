@@ -25,6 +25,8 @@ export type builtin = enum {
 	U32,
 	U64,
 	RUNE,
+	UINTPTR,
+	NEVER, // jen jako výsledek funkce, která se nevrací
 };
 
 export type pointer = struct {
@@ -40,6 +42,7 @@ export type field = struct {
 
 export type struct_type = struct {
 	fields: []field,
+	packed: bool, // "@packed struct": bez mezer, zarovnání 1
 };
 
 export type param = struct {

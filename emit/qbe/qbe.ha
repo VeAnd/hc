@@ -250,6 +250,8 @@ fn emit_jump(out: io::handle, j: ir::jump) (void | io::error) = {
 		case let t: ir::temp =>
 			fmt::fprintfln(out, "\tret %t{}", t.id)?;
 		};
+	case ir::hlt =>
+		fmt::fprintln(out, "\thlt")?;
 	case let u: ir::jmp =>
 		fmt::fprintfln(out, "\tjmp @{}", u.target)?;
 	case let c: ir::jnz =>

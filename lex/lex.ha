@@ -188,6 +188,9 @@ fn attribute(l: *lexer, pos: source::pos, start: size) (token | error) = {
 	if (word == "@undefined") {
 		return token { kind = kind::ATTR_UNDEFINED, pos = pos, text = word };
 	};
+	if (word == "@packed") {
+		return token { kind = kind::ATTR_PACKED, pos = pos, text = word };
+	};
 	if (word != "@symbol") {
 		return source::diag {
 			at = pos,

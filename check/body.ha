@@ -510,6 +510,14 @@ fn check_return(
 		report(ctx, pos, "'return' nelze použít v 'defer'")?;
 		return;
 	};
+	match (ctx.ret) {
+	case let t: *typesys::_type =>
+		if (is_never(t)) {
+			report(ctx, pos, "funkce s typem 'never' se nesmí vrátit")?;
+			return;
+		};
+	case null => void;
+	};
 	let value: nullable *expr = null;
 	match (r.value) {
 	case let v: *ast::expr =>
@@ -971,11 +979,25 @@ fn check_call_value(
 	if (typesys::dealias(checked.result).repr is typesys::invalid) {
 		return;
 	};
+	if (is_never(checked.result)) {
+		// funkce, která se nevrací, se hodí na místo jakékoli hodnoty
+		checked.terminates = true;
+		return checked;
+	};
 	if (checked.result != expected) {
 		report(ctx, pos, "návratový typ funkce neodpovídá")?;
 		return;
 	};
 	return checked;
+};
+
+fn is_never(t: *typesys::_type) bool = {
+	match (typesys::dealias(t).repr) {
+	case let b: ast::builtin =>
+		return b == ast::builtin::NEVER;
+	case =>
+		return false;
+	};
 };
 
 // Zatím jen přímé volání funkce podle jména.
@@ -1038,7 +1060,7 @@ fn check_call(
 	return alloc(expr {
 		pos = pos,
 		result = signature.result,
-		terminates = false,
+		terminates = is_never(signature.result),
 		value = call {
 			symbol = obj.symbol,
 			target = null,
@@ -1098,7 +1120,7 @@ fn check_indirect_call(
 	return alloc(expr {
 		pos = pos,
 		result = signature.result,
-		terminates = false,
+		terminates = is_never(signature.result),
 		value = call {
 			symbol = "",
 			target = target,

@@ -554,6 +554,7 @@ fn type_ref(p: *parser) (*ast::_type | lex::error | nomem) = {
 	if (p.tok.kind == lex::kind::STRUCT) {
 		return struct_type(p);
 	};
+
 	if (p.tok.kind == lex::kind::LBRACKET) {
 		return array_type(p);
 	};
@@ -644,6 +645,7 @@ fn array_type(p: *parser) (*ast::_type | lex::error | nomem) = {
 fn struct_type(p: *parser) (*ast::_type | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	want(p, lex::kind::STRUCT, "očekáváno 'struct'")?;
+	const packed = accept(p, lex::kind::ATTR_PACKED)?;
 	want(p, lex::kind::LBRACE, "očekávána '{'")?;
 	let fields: []ast::field = [];
 	for (true) {
@@ -665,7 +667,7 @@ fn struct_type(p: *parser) (*ast::_type | lex::error | nomem) = {
 	want(p, lex::kind::RBRACE, "očekávána '}'")?;
 	return alloc(ast::_type {
 		pos = pos,
-		repr = ast::struct_type { fields = fields },
+		repr = ast::struct_type { fields = fields, packed = packed },
 	})?;
 };
 
@@ -688,6 +690,10 @@ fn named(id: ast::ident) (ast::builtin | ast::name) = {
 			return ast::builtin::RUNE;
 		case "uint" =>
 			return ast::builtin::UINT;
+		case "uintptr" =>
+			return ast::builtin::UINTPTR;
+		case "never" =>
+			return ast::builtin::NEVER;
 		case "i8" =>
 			return ast::builtin::I8;
 		case "i16" =>

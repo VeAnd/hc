@@ -312,7 +312,7 @@ fn walk_struct(
 			_type = member,
 		})?;
 	};
-	return typesys::lookup_struct(&ctx.store, fields);
+	return typesys::lookup_struct_packed(&ctx.store, fields, st.packed);
 };
 
 fn walk_expr(ctx: *context, e: *ast::expr) (void | nomem) = {
