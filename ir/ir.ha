@@ -189,13 +189,20 @@ export type string_header = struct {
 // Bajty řetězce.
 export type text = str;
 
-// Globální data: číslo, hlavička řetězce, nebo bajty řetězce.
+// Část statických dat struktury nebo pole: číslo o dané šířce, hlavička
+// řetězce, nebo "void": tolik nulových bajtů.
+export type part = struct {
+	width: size,
+	value: (u64 | string_header | void),
+};
+
+// Globální data: číslo, hlavička řetězce, bajty řetězce, nebo posloupnost částí.
 export type data = struct {
 	symbol: str,
 	exported: bool,
 	// zarovnání, u čísla zároveň jeho šířka: 1, 2, 4 nebo 8
 	bytes: size,
-	value: (u64 | string_header | text),
+	value: (u64 | string_header | text | []part),
 };
 
 export type program = struct {

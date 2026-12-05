@@ -99,8 +99,8 @@
 	assert(error_count("def y = x + 1; def x = 5; fn f() int = y;") == 0);
 	assert(error_count("let g = 5; fn f() int = g;") == 0);
 	assert(error_count("const g = true; fn f() bool = g;") == 0);
-	// pole v globální proměnné zatím nejsou ani s napsaným typem
-	assert(error_count("let g = [1, 2]; fn f() int = g[1];") == 1);
+	// globální pole s konstantním inicializátorem
+	assert(error_count("let g = [1, 2]; fn f() int = g[1];") == 0);
 	// "def" z čísla bez přípony se přizpůsobí místu použití
 	assert(error_count("def x = 5; fn f() size = x;") == 0);
 	assert(error_count("def x = 5; fn f() u8 = x; fn g() i64 = x;") == 0);

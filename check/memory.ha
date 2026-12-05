@@ -480,6 +480,7 @@ export type append_expr = struct {
 	elem_size: size,
 	void_tag: u32,
 	nomem_tag: u32,
+	is_static: bool, // "static append": nikdy nezvětšuje kapacitu
 };
 
 fn status_tags(
@@ -495,6 +496,8 @@ fn check_append(
 	pos: source::pos,
 	c: ast::call,
 ) (*expr | void | nomem) = {
+	const is_static = ctx.static_call;
+	ctx.static_call = false;
 	if (len(c.args) != 2) {
 		report(ctx, pos, "append() bere slice a hodnotu")?;
 		return;
@@ -556,6 +559,7 @@ fn check_append(
 			elem_size = size_of_type(elem),
 			void_tag = void_tag,
 			nomem_tag = nomem_tag,
+			is_static = is_static,
 		},
 	})?;
 };
@@ -568,6 +572,7 @@ export type insert_expr = struct {
 	elem_size: size,
 	void_tag: u32,
 	nomem_tag: u32,
+	is_static: bool,
 };
 
 fn check_insert(
@@ -575,6 +580,8 @@ fn check_insert(
 	pos: source::pos,
 	c: ast::call,
 ) (*expr | void | nomem) = {
+	const is_static = ctx.static_call;
+	ctx.static_call = false;
 	if (len(c.args) != 2 || c.spread) {
 		report(ctx, pos, "insert() bere s[i] a hodnotu")?;
 		return;
@@ -623,6 +630,7 @@ fn check_insert(
 			elem_size = size_of_type(elem),
 			void_tag = void_tag,
 			nomem_tag = nomem_tag,
+			is_static = is_static,
 		},
 	})?;
 };

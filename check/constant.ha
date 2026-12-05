@@ -84,6 +84,7 @@ fn resolve_global(
 	obj._type = t;
 	// proměnná vzniká i po chybě, ať nepřibývají další hlášení
 	obj.global_var = alloc(variable {
+		symbol = obj.symbol,
 		name = obj.symbol, // u globální proměnné slouží jako symbol
 		_type = t,
 		is_const = g.is_const,
@@ -93,15 +94,26 @@ fn resolve_global(
 			|| typesys::dealias(t).repr is typesys::invalid) {
 		return;
 	};
-	if (!is_scalar(t) && !is_string(t)) {
-		report(ctx, obj.decl.pos,
-			"zatím jen celočíselné globální proměnné, bool, ukazatele a řetězce")?;
-		return;
-	};
 	const init = match (g.init) {
 	case let e: *ast::expr =>
 		yield e;
 	case null =>
+		return;
+	};
+	if (!is_scalar(t) && !is_string(t)) {
+		match (aggregate_init(ctx, init, t)?) {
+		case let parts: []data_part =>
+			append(ctx.globals, global {
+				symbol = obj.symbol,
+				exported = obj.decl.exported,
+				_type = t,
+				value = 0,
+				text = void,
+				aggregate = true,
+				parts = parts,
+			})?;
+		case void => void;
+		};
 		return;
 	};
 	let value = 0u64;
@@ -120,7 +132,87 @@ fn resolve_global(
 		_type = t,
 		value = value,
 		text = text,
+		aggregate = false,
+		parts = [],
 	})?;
+};
+
+// Zkontroluje inicializátor struktury nebo pole a rozloží ho na části.
+fn aggregate_init(
+	ctx: *context,
+	init: *ast::expr,
+	t: *typesys::_type,
+) ([]data_part | void | nomem) = {
+	if (!is_storable(t)) {
+		report(ctx, init.pos, "globální proměnnou tohoto typu zatím neumím")?;
+		return;
+	};
+	const checked = match (check_expr(ctx, init, t)?) {
+	case let x: *expr =>
+		yield x;
+	case void =>
+		return;
+	};
+	let parts: []data_part = [];
+	if (!flatten(checked, 0, &parts)?) {
+		report(ctx, init.pos, "inicializátor není konstantní")?;
+		return;
+	};
+	// seřadit podle posunu (pole se v literálu smí psát v libovolném pořadí)
+	for (let i = 1z; i < len(parts); i += 1) {
+		let j = i;
+		for (j > 0 && parts[j - 1].off > parts[j].off; j -= 1) {
+			const tmp = parts[j];
+			parts[j] = parts[j - 1];
+			parts[j - 1] = tmp;
+		};
+	};
+	return parts;
+};
+
+// Rozloží konstantní výraz na čísla a řetězce na pevných posunech.
+fn flatten(
+	e: *expr,
+	base: size,
+	parts: *[]data_part,
+) (bool | nomem) = {
+	if (is_string(e.result)) {
+		match (constant_string(e)) {
+		case let s: string_constant =>
+			append(parts, data_part {
+				off = base, width = 24, value = 0, text = s,
+			})?;
+			return true;
+		case void =>
+			return false;
+		};
+	};
+	match (e.value) {
+	case let l: struct_literal =>
+		for (let f .. l.fields) {
+			const width = typesys::dealias(f.value.result).layout.bytes;
+			for (let k = 0z; k < f.copies; k += 1) {
+				if (!flatten(f.value, base + f.off + k * width, parts)?) {
+					return false;
+				};
+			};
+		};
+		return true;
+	case =>
+		void;
+	};
+	match (constant_value(e)) {
+	case let v: u64 =>
+		append(parts, data_part {
+			off = base,
+			width = typesys::dealias(e.result).layout.bytes,
+			value = v,
+			text = void,
+		})?;
+		return true;
+	case void =>
+		return false;
+	};
 };
 
 // Zkontroluje inicializátor a spočítá jeho hodnotu. Jména, na kterých

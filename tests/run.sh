@@ -190,6 +190,7 @@ built enum 42 tests/enum.hc tests/wrap.c
 built defaults 42 tests/defaults.hc tests/wrap.c
 run sizes 42
 run autofill 42
+run statics 42
 built build-c 42 tests/names.hc tests/names.c tests/wrap.c
 directory build-dir 42
 run clib 42

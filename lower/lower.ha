@@ -40,6 +40,45 @@ export fn program(
 ) (ir::program | error | nomem) = {
 	let result = ir::program { data = [], funcs = [] };
 	for (let g .. globals) {
+		if (g.aggregate) {
+			const layout = typesys::dealias(g._type).layout;
+			let parts: []ir::part = [];
+			let cursor = 0z;
+			for (let part .. g.parts) {
+				if (part.off > cursor) {
+					append(parts, ir::part {
+						width = part.off - cursor,
+						value = void,
+					})?;
+				};
+				match (part.text) {
+				case let s: check::string_constant =>
+					append(parts, ir::part {
+						width = 24,
+						value = add_text(&result, s.data)?,
+					})?;
+				case void =>
+					append(parts, ir::part {
+						width = part.width,
+						value = part.value,
+					})?;
+				};
+				cursor = part.off + part.width;
+			};
+			if (layout.bytes > cursor) {
+				append(parts, ir::part {
+					width = layout.bytes - cursor,
+					value = void,
+				})?;
+			};
+			append(result.data, ir::data {
+				symbol = g.symbol,
+				exported = g.exported,
+				bytes = layout.alignment,
+				value = parts,
+			})?;
+			continue;
+		};
 		const value: (u64 | ir::string_header) = match (g.text) {
 		case let s: check::string_constant =>
 			yield add_text(&result, s.data)?;
@@ -519,6 +558,7 @@ fn grow_slice(
 	newlen: ir::temp,
 	elem_size: size,
 	fail_label: str,
+	is_static: bool,
 ) (void | error | nomem) = {
 	const cap = load_word(bld, header, typesys::SLICE_CAPACITY)?;
 	const too_small = compare_words(bld, ir::relation::UGT, newlen, cap)?;
@@ -530,6 +570,12 @@ fn grow_slice(
 		if_false = keep_label,
 	})?;
 	bld.label = grow_label;
+	if (is_static) {
+		// statický slice se nezvětšuje; nestačí-li kapacita, je to nomem
+		close_block(bld, ir::jmp { target = fail_label })?;
+		bld.label = keep_label;
+		return;
+	};
 	const newcap = arith(bld, ir::op::MUL, newlen, 2u64)?;
 	const bytes = arith(bld, ir::op::MUL, newcap, elem_size: u64)?;
 	const data = load_word(bld, header, 0)?;
@@ -592,7 +638,7 @@ fn lower_append(
 	const newlen = arith(bld, ir::op::ADD, length, count)?;
 	const fail_label = new_label(bld)?;
 	const done_label = new_label(bld)?;
-	grow_slice(bld, header, newlen, a.elem_size, fail_label)?;
+	grow_slice(bld, header, newlen, a.elem_size, fail_label, a.is_static)?;
 	const data = load_word(bld, header, 0)?;
 	const shift = arith(bld, ir::op::MUL, length, a.elem_size: u64)?;
 	const dest = arith(bld, ir::op::ADD, data, shift)?;
@@ -627,7 +673,7 @@ fn lower_insert(
 	const newlen = arith(bld, ir::op::ADD, length, 1u64)?;
 	const fail_label = new_label(bld)?;
 	const done_label = new_label(bld)?;
-	grow_slice(bld, header, newlen, a.elem_size, fail_label)?;
+	grow_slice(bld, header, newlen, a.elem_size, fail_label, a.is_static)?;
 	const data = load_word(bld, header, 0)?;
 	const shift = arith(bld, ir::op::MUL, index, a.elem_size: u64)?;
 	const slot = arith(bld, ir::op::ADD, data, shift)?;
@@ -2183,7 +2229,7 @@ fn address_of(
 	const dest = new_temp(bld);
 	append(bld.insts, ir::symbol_addr {
 		dest = dest,
-		symbol = target.name,
+		symbol = if (target.symbol != "") target.symbol else target.name,
 	})?;
 	return dest;
 };

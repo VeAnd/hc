@@ -17,6 +17,7 @@ export type variable = struct {
 	_type: *typesys::_type,
 	is_const: bool,
 	is_global: bool,
+	symbol: str, // u globální proměnné jméno symbolu
 };
 
 // Globální proměnná definovaná v tomto modulu.
@@ -26,6 +27,16 @@ export type global = struct {
 	_type: *typesys::_type,
 	value: u64, // počáteční hodnota čísla, bool a ukazatele
 	text: (string_constant | void), // počáteční hodnota "str"
+	aggregate: bool, // struktura nebo pole: hodnota je v parts
+	parts: []data_part, // počáteční bajty podle posunu
+};
+
+// Jedna počáteční hodnota uvnitř globální struktury nebo pole.
+export type data_part = struct {
+	off: size,
+	width: size, // 1, 2, 4 nebo 8; u řetězce 24
+	value: u64,
+	text: (string_constant | void), // řetězec: hlavička se tvoří z textu
 };
 
 export type unary = struct {
@@ -269,6 +280,7 @@ fn check_func(
 				"parametr tohoto typu zatím neumím")?;
 		};
 		const target = alloc(variable {
+			symbol = "",
 			name = p.name,
 			_type = t,
 			is_const = p.is_const,
@@ -441,6 +453,8 @@ fn check_expr(
 		yield check_len(ctx, e.pos, l.operand, expected)?;
 	case let s: ast::size_expr =>
 		yield check_size(ctx, e.pos, s, expected)?;
+	case let s: ast::static_expr =>
+		yield check_static_call(ctx, e.pos, s, expected)?;
 	case =>
 		report(ctx, e.pos, "tento výraz jako hodnotu zatím neumím")?;
 		yield void;
@@ -1011,6 +1025,8 @@ fn infer(
 		return typesys::lookup_builtin(&ctx.store, ast::builtin::SIZE)?;
 	case ast::size_expr =>
 		return typesys::lookup_builtin(&ctx.store, ast::builtin::SIZE)?;
+	case let s: ast::static_expr =>
+		return infer_static_call(ctx, s);
 	case let u: ast::unary =>
 		switch (u.op) {
 		case ast::unop::NEG, ast::unop::NOT, ast::unop::BNOT =>

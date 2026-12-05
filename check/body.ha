@@ -229,6 +229,26 @@ fn check_stmt(
 		yield check_for(ctx, e.pos, l, result)?;
 	case let f: ast::for_each =>
 		yield check_for_each(ctx, e.pos, f, result)?;
+	case let s: ast::static_binding =>
+		yield check_static_binding(ctx, e.pos, s)?;
+	case let s: ast::static_expr =>
+		const checked = match (check_static_call(ctx, e.pos, s,
+				match (infer_static_call(ctx, s)?) {
+				case let t: *typesys::_type =>
+					yield t;
+				case void =>
+					return;
+				})?) {
+		case let x: *expr =>
+			yield x;
+		case void =>
+			return;
+		};
+		if (has_error_member(checked.result)) {
+			report(ctx, e.pos, "chybu nelze zahodit, použijte ? nebo !")?;
+			return;
+		};
+		yield checked;
 	case let b: ast::break_stmt =>
 		yield check_loop_exit(ctx, e.pos, b.label, true)?;
 	case let c: ast::continue_stmt =>
@@ -289,6 +309,7 @@ fn check_binding(
 	const init = check_initializer(ctx, pos, b.init, t)?;
 	// proměnná vzniká i po chybě, ať nepřibývají další hlášení
 	const target = alloc(variable {
+		symbol = "",
 		name = b.name,
 		_type = t,
 		is_const = b.is_const,

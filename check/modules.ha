@@ -189,6 +189,7 @@ fn check_exported_decl(ctx: *context, d: *ast::decl) (void | nomem) = {
 		check_exported_type(ctx, t._type)?;
 	case let f: ast::decl_func =>
 		check_exported_type(ctx, f.prototype)?;
+	case ast::decl_assert => void;
 	};
 };
 

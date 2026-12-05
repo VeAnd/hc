@@ -43,6 +43,7 @@ export type context = struct {
 	sub: nullable *ast::subunit, // soubor, jehož jména se právě hledají
 	nomem_object: nullable *object, // vestavěný chybový typ nomem
 	done_object: nullable *object, // vestavěný typ done
+	static_call: bool, // právě se kontroluje "static append/insert/delete"
 };
 
 // Zkontroluje jeden modul, tj. všechny jeho subunits dohromady. Moduly, na
@@ -168,6 +169,8 @@ fn decl_ident(d: *ast::decl) ast::ident = {
 		yield t.ident;
 	case let f: ast::decl_func =>
 		yield f.ident;
+	case let a: ast::decl_assert =>
+		yield a.ident;
 	};
 };
 
@@ -213,6 +216,8 @@ fn resolve(ctx: *context, obj: *object) (void | nomem) = {
 					"výčet má mít úložný typ celé číslo nebo rune")?;
 			};
 		};
+	case let a: ast::decl_assert =>
+		resolve_assert(ctx, a)?;
 	case let f: ast::decl_func =>
 		// jen signatura, tělo až ve 3. průchodu
 		obj._type = walk_type(ctx, f.prototype, false)?;
@@ -334,6 +339,16 @@ fn walk_expr(ctx: *context, e: *ast::expr) (void | nomem) = {
 		walk_type(ctx, c._type, false)?;
 	case let s: ast::size_expr =>
 		walk_type(ctx, s._type, false)?;
+	case ast::null_literal => void;
+	case let l: ast::struct_literal =>
+		walk_type(ctx, l._type, false)?;
+		for (let f .. l.fields) {
+			walk_expr(ctx, f.value)?;
+		};
+	case let a: ast::array_literal =>
+		for (let item .. a.items) {
+			walk_expr(ctx, item)?;
+		};
 	case =>
 		report(ctx, e.pos, "v inicializátoru to zatím neumím")?;
 	};

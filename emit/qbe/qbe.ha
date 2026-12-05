@@ -139,6 +139,35 @@ fn emit_data(out: io::handle, d: *ir::data) (void | io::error) = {
 		};
 	case let t: ir::text =>
 		emit_text(out, t)?;
+	case let parts: []ir::part =>
+		for (let i = 0z; i < len(parts); i += 1) {
+			if (i > 0) {
+				fmt::fprint(out, ", ")?;
+			};
+			match (parts[i].value) {
+			case let n: u64 =>
+				const width: str = switch (parts[i].width) {
+				case 1 =>
+					yield "b";
+				case 2 =>
+					yield "h";
+				case 4 =>
+					yield "w";
+				case =>
+					yield "l";
+				};
+				fmt::fprintf(out, "{} {}", width, n: i64)?;
+			case let h: ir::string_header =>
+				if (h.length == 0) {
+					fmt::fprint(out, "l 0, l 0, l 0")?;
+				} else {
+					fmt::fprintf(out, "l ${}, l {}, l {}",
+						h.symbol, h.length, h.length)?;
+				};
+			case void =>
+				fmt::fprintf(out, "z {}", parts[i].width)?;
+			};
+		};
 	};
 	fmt::fprintfln(out, " {}", "}")?;
 };

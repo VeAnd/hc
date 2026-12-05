@@ -9,12 +9,13 @@ use strings;
 export type parser = struct {
 	lexer: lex::lexer,
 	tok: lex::token, // jeden token dopředu
+	static_next: bool, // "static" už je přečtené, patří k příštímu volání
 };
 
 export fn init(data: []u8, file: source::file_id) (parser | lex::error) = {
 	let lexer = lex::init(data, file);
 	const tok = lex::next(&lexer)?;
-	return parser { lexer = lexer, tok = tok };
+	return parser { lexer = lexer, tok = tok, static_next = false };
 };
 
 // Zpracuje celý soubor.
@@ -143,6 +144,9 @@ fn decl_stmt(
 		func_decl(p, &discard, false, "")?;
 		return;
 	};
+	if (p.tok.kind == lex::kind::IDENT && p.tok.text == "static") {
+		return static_assert_decl(p, u);
+	};
 	const exported = accept(p, lex::kind::EXPORT)?;
 	let symbol = "";
 	if (accept(p, lex::kind::ATTR_SYMBOL)?) {
@@ -192,6 +196,51 @@ fn decl_stmt(
 		};
 	};
 	want(p, lex::kind::SEMICOLON, "očekáván středník")?;
+};
+
+// "static assert(podmínka[, zpráva]);" mimo funkci
+fn static_assert_decl(
+	p: *parser,
+	u: *ast::subunit,
+) (void | lex::error | nomem) = {
+	const pos = p.tok.pos;
+	const call = expr(p)?;
+	want(p, lex::kind::SEMICOLON, "očekáván středník")?;
+	const wrapped = match (call.repr) {
+	case let s: ast::static_expr =>
+		yield s;
+	case =>
+		return fail(p, "očekáváno 'static assert'");
+	};
+	const c = (wrapped.call.repr as ast::call);
+	const named = match (c.callee.repr) {
+	case let n: ast::name =>
+		yield len(n.ident) == 1 && n.ident[0] == "assert";
+	case =>
+		yield false;
+	};
+	if (!named || len(c.args) < 1 || len(c.args) > 2 || c.spread) {
+		return source::diag {
+			at = pos,
+			msg = "očekáváno 'static assert(podmínka[, zpráva])'",
+		}: lex::error;
+	};
+	const f = strings::dup(strconv::utos(pos.file))?;
+	const l = strings::dup(strconv::utos(pos.line))?;
+	const k = strings::dup(strconv::utos(pos.col))?;
+	const unique = strings::join(".", "static-assert", f, l, k)?;
+	let ident: ast::ident = [];
+	append(ident, unique)?;
+	append(u.decls, ast::decl {
+		pos = pos,
+		exported = false,
+		symbol = "",
+		decl = ast::decl_assert {
+			ident = ident,
+			cond = c.args[0],
+			message = if (len(c.args) == 2) c.args[1] else null,
+		},
+	})?;
 };
 
 // "(\"jméno\")" za "@symbol". Jméno se použije ve výstupu beze změny, proto
@@ -889,6 +938,12 @@ fn unary(p: *parser) (ast::expr | lex::error | nomem) = {
 
 // Volání, index a přístup k poli váží silněji než všechny operátory.
 fn postfix(p: *parser) (ast::expr | lex::error | nomem) = {
+	let is_static = p.static_next;
+	p.static_next = false;
+	if (p.tok.kind == lex::kind::IDENT && p.tok.text == "static") {
+		advance(p)?;
+		is_static = true;
+	};
 	let result = primary(p)?;
 	for (true) {
 		switch (p.tok.kind) {
@@ -903,6 +958,15 @@ fn postfix(p: *parser) (ast::expr | lex::error | nomem) = {
 					args = args,
 					spread = spread,
 				},
+			};
+			if (is_static) {
+				is_static = false;
+				result = ast::expr {
+					pos = pos,
+					repr = ast::static_expr {
+						call = alloc(result)?,
+					},
+				};
 			};
 		case lex::kind::LBRACKET =>
 			const pos = advance(p)?.pos;
@@ -1261,13 +1325,24 @@ fn block_labeled(
 	want(p, lex::kind::LBRACE, "očekávána '{'")?;
 	let exprs: []*ast::expr = [];
 	for (true) {
+		let is_static = false;
+		if (p.tok.kind == lex::kind::IDENT && p.tok.text == "static") {
+			advance(p)?;
+			is_static = true;
+			p.static_next = p.tok.kind != lex::kind::LET
+				&& p.tok.kind != lex::kind::CONST;
+		};
 		if (p.tok.kind == lex::kind::LET || p.tok.kind == lex::kind::CONST) {
 			// "let a = 1, b = 2;": každá vazba je samostatný výraz
 			const h = parse_head(p)?;
-			append(exprs, alloc(binding_tail(p, h)?)?)?;
+			if (is_static && h.tuple) {
+				return fail(p, "'static' s rozbalením n-tice zatím neumím");
+			};
+			append(exprs, alloc(static_wrap(binding_tail(p, h)?, is_static))?)?;
 			for (accept(p, lex::kind::COMMA)?) {
 				const next = parse_names(p, h.pos, h.is_const)?;
-				append(exprs, alloc(binding_tail(p, next)?)?)?;
+				append(exprs, alloc(static_wrap(
+					binding_tail(p, next)?, is_static))?)?;
 			};
 		} else {
 			const item = statement(p)?;
@@ -1737,6 +1812,22 @@ fn binding_tail(
 			_type = h._type,
 			init = value,
 		},
+	};
+};
+
+// Vazba za "static" dostane obal; n-tice se ukládat do statické paměti neumí.
+fn static_wrap(e: ast::expr, is_static: bool) ast::expr = {
+	if (!is_static) {
+		return e;
+	};
+	match (e.repr) {
+	case let b: ast::binding =>
+		return ast::expr {
+			pos = e.pos,
+			repr = ast::static_binding { binding = b },
+		};
+	case =>
+		return e; // rozbalení n-tice: checker ohlásí chybu
 	};
 };
 

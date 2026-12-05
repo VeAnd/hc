@@ -10,7 +10,17 @@ export type expr = struct {
 		| tuple_literal | unpack_binding
 		| unary | cast | member
 		| struct_literal | array_literal | indexing | len_expr | size_expr
-		| slicing | match_guard | error_check),
+		| slicing | match_guard | error_check | static_expr | static_binding),
+};
+
+// "static append(...)", "static assert(...)": volání s mimořádnou sémantikou
+export type static_expr = struct {
+	call: *expr, // vždy ast::call
+};
+
+// "static let x = ...;": proměnná s trvalým úložištěm
+export type static_binding = struct {
+	binding: binding,
 };
 
 export type void_literal = void;
