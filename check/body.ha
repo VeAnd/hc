@@ -227,6 +227,8 @@ fn check_stmt(
 		yield check_yield(ctx, e.pos, y)?;
 	case let l: ast::for_loop =>
 		yield check_for(ctx, e.pos, l, result)?;
+	case let f: ast::for_each =>
+		yield check_for_each(ctx, e.pos, f, result)?;
 	case let b: ast::break_stmt =>
 		yield check_loop_exit(ctx, e.pos, b.label, true)?;
 	case let c: ast::continue_stmt =>

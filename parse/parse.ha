@@ -1126,7 +1126,33 @@ fn loop_expr(p: *parser) (ast::expr | lex::error | nomem) = {
 	want(p, lex::kind::LPAREN, "očekávána '('")?;
 	let init: nullable *ast::expr = null;
 	if (p.tok.kind == lex::kind::LET || p.tok.kind == lex::kind::CONST) {
-		init = alloc(local_binding(p)?)?;
+		const h = parse_head(p)?;
+		// "for (let x .. pole)" a "for (let p &.. pole)"
+		if (p.tok.kind == lex::kind::DOUBLE_DOT
+				|| p.tok.kind == lex::kind::AMPERSAND) {
+			let kind = ast::each_kind::VALUE;
+			if (accept(p, lex::kind::AMPERSAND)?) {
+				kind = ast::each_kind::POINTER;
+			};
+			want(p, lex::kind::DOUBLE_DOT, "očekáváno '..'")?;
+			const source = alloc(expr(p)?)?;
+			want(p, lex::kind::RPAREN, "očekávána ')'")?;
+			const body = alloc(branch(p)?)?;
+			return ast::expr {
+				pos = pos,
+				repr = ast::for_each {
+					label = label,
+					kind = kind,
+					names = h.names,
+					tuple = h.tuple,
+					is_const = h.is_const,
+					_type = h._type,
+					source = source,
+					body = body,
+				},
+			};
+		};
+		init = alloc(binding_tail(p, h)?)?;
 		want(p, lex::kind::SEMICOLON, "očekáván středník")?;
 	};
 	const cond = alloc(expr(p)?)?;
@@ -1439,11 +1465,20 @@ fn statement(p: *parser) (ast::expr | lex::error | nomem) = {
 	};
 };
 
-fn local_binding(p: *parser) (ast::expr | lex::error | nomem) = {
+// Začátek vazby po "let" nebo "const": jméno nebo n-tice jmen a volitelný typ.
+type binding_head = struct {
+	pos: source::pos,
+	is_const: bool,
+	names: []str,
+	tuple: bool,
+	_type: nullable *ast::_type,
+};
+
+fn parse_head(p: *parser) (binding_head | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	const is_const = advance(p)?.kind == lex::kind::CONST;
+	let names: []str = [];
 	if (accept(p, lex::kind::LPAREN)?) {
-		let names: []str = [];
 		for (true) {
 			append(names, simple_name(p, "očekáváno jméno proměnné")?.text)?;
 			if (!accept(p, lex::kind::COMMA)?) {
@@ -1457,32 +1492,56 @@ fn local_binding(p: *parser) (ast::expr | lex::error | nomem) = {
 		if (len(names) < 2) {
 			return fail(p, "rozbalení n-tice vyžaduje aspoň dvě jména");
 		};
-		const t = opt_type(p)?;
-		want(p, lex::kind::EQUAL, "očekáváno '='")?;
-		const value = alloc(expr(p)?)?;
-		return ast::expr {
+		return binding_head {
 			pos = pos,
+			is_const = is_const,
+			names = names,
+			tuple = true,
+			_type = opt_type(p)?,
+		};
+	};
+	append(names, simple_name(p, "očekáváno jméno proměnné")?.text)?;
+	return binding_head {
+		pos = pos,
+		is_const = is_const,
+		names = names,
+		tuple = false,
+		_type = opt_type(p)?,
+	};
+};
+
+// Zbytek vazby: "= inicializátor".
+fn binding_tail(
+	p: *parser,
+	h: binding_head,
+) (ast::expr | lex::error | nomem) = {
+	want(p, lex::kind::EQUAL, "očekáváno '='")?;
+	const value = alloc(expr(p)?)?;
+	if (h.tuple) {
+		return ast::expr {
+			pos = h.pos,
 			repr = ast::unpack_binding {
-				names = names,
-				is_const = is_const,
-				_type = t,
+				names = h.names,
+				is_const = h.is_const,
+				_type = h._type,
 				init = value,
 			},
 		};
 	};
-	const var_name = simple_name(p, "očekáváno jméno proměnné")?;
-	const t = opt_type(p)?;
-	want(p, lex::kind::EQUAL, "očekáváno '='")?;
-	const value = alloc(expr(p)?)?;
 	return ast::expr {
-		pos = pos,
+		pos = h.pos,
 		repr = ast::binding {
-			name = var_name.text,
-			is_const = is_const,
-			_type = t,
+			name = h.names[0],
+			is_const = h.is_const,
+			_type = h._type,
 			init = value,
 		},
 	};
+};
+
+fn local_binding(p: *parser) (ast::expr | lex::error | nomem) = {
+	const h = parse_head(p)?;
+	return binding_tail(p, h);
 };
 
 fn return_stmt(p: *parser) (ast::expr | lex::error | nomem) = {

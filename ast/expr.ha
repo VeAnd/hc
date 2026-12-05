@@ -5,7 +5,7 @@ export type expr = struct {
 	repr: (u64 | bool | name | void_literal | string_literal | binary
 		| typed_literal | rune_literal
 		| block | return_expr | binding | assign | call | if_expr
-		| for_loop | break_stmt | continue_stmt | switch_expr | yield_expr
+		| for_loop | for_each | break_stmt | continue_stmt | switch_expr | yield_expr
 		| defer_expr | null_literal | type_test | type_assert
 		| tuple_literal | unpack_binding
 		| unary | cast | member
@@ -87,6 +87,23 @@ export type break_stmt = struct {
 
 export type continue_stmt = struct {
 	label: str,
+};
+
+export type each_kind = enum {
+	VALUE, // "for (let x .. pole)"
+	POINTER, // "for (let p &.. pole)"
+};
+
+// "for (let x .. pole) tělo": kontrola ho rozepíše na obyčejné "for".
+export type for_each = struct {
+	label: str,
+	kind: each_kind,
+	names: []str, // jedno jméno, nebo n-tice
+	tuple: bool,
+	is_const: bool,
+	_type: nullable *_type,
+	source: *expr,
+	body: *expr,
 };
 
 // "switch (hodnota) { case a, b => příkazy; case => příkazy; }"
