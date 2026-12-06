@@ -509,7 +509,7 @@ fn global_decl(
 	const t = opt_type(p)?;
 	let value: nullable *ast::expr = null;
 	if (accept(p, lex::kind::EQUAL)?) {
-		value = alloc(expr(p)?)?;
+		value = alloc(initializer(p)?)?;
 	};
 	if (t == null && value == null) {
 		return fail(p, "chybí typ nebo hodnota");
@@ -551,7 +551,7 @@ fn type_ref(p: *parser) (*ast::_type | lex::error | nomem) = {
 			},
 		})?;
 	};
-	if (p.tok.kind == lex::kind::STRUCT) {
+	if (p.tok.kind == lex::kind::STRUCT || is_union_word(p)) {
 		return struct_type(p);
 	};
 
@@ -655,21 +655,52 @@ fn array_type(p: *parser) (*ast::_type | lex::error | nomem) = {
 	})?;
 };
 
-// "struct { a: int, b: *s }"
+fn is_union_word(p: *parser) bool =
+	p.tok.kind == lex::kind::IDENT && p.tok.text == "union";
+
+// "struct { a: int, b: *s }", "union { a: int, b: i64 }". Člen bez jména
+// ("struct { ... }", "union { ... }" nebo jen typ "hash::hash") předá svá
+// pole rodiči.
 fn struct_type(p: *parser) (*ast::_type | lex::error | nomem) = {
 	const pos = p.tok.pos;
-	want(p, lex::kind::STRUCT, "očekáváno 'struct'")?;
+	const overlay = is_union_word(p);
+	if (overlay) {
+		advance(p)?;
+	} else {
+		want(p, lex::kind::STRUCT, "očekáváno 'struct'")?;
+	};
 	const packed = accept(p, lex::kind::ATTR_PACKED)?;
 	want(p, lex::kind::LBRACE, "očekávána '{'")?;
 	let fields: []ast::field = [];
 	for (true) {
-		const field = simple_name(p, "očekáváno jméno pole")?;
-		want(p, lex::kind::COLON, "očekávána ':'")?;
-		const t = type_ref(p)?;
+		const fpos = p.tok.pos;
+		let name = "";
+		let t: nullable *ast::_type = null;
+		if (p.tok.kind == lex::kind::STRUCT || is_union_word(p)) {
+			t = type_ref(p)?;
+		} else {
+			if (p.tok.kind == lex::kind::IDENT && is_reserved(p.tok.text)) {
+				return fail(p, RESERVED);
+			};
+			const first = want(p, lex::kind::IDENT,
+				"očekáváno jméno pole")?;
+			if (accept(p, lex::kind::COLON)?) {
+				name = first.text;
+				t = type_ref(p)?;
+			} else {
+				// vložená struktura: samotný název typu
+				let id: ast::ident = [];
+				append(id, first.text)?;
+				for (accept(p, lex::kind::DOUBLE_COLON)?) {
+					const part = want(p, lex::kind::IDENT,
+						"očekáván identifikátor")?;
+					append(id, part.text)?;
+				};
+				t = alloc(ast::_type { pos = fpos, repr = named(id) })?;
+			};
+		};
 		append(fields, ast::field {
-			pos = field.pos,
-			name = field.text,
-			_type = t,
+			pos = fpos, name = name, _type = t as *ast::_type,
 		})?;
 		if (!accept(p, lex::kind::COMMA)?) {
 			break;
@@ -681,7 +712,9 @@ fn struct_type(p: *parser) (*ast::_type | lex::error | nomem) = {
 	want(p, lex::kind::RBRACE, "očekávána '}'")?;
 	return alloc(ast::_type {
 		pos = pos,
-		repr = ast::struct_type { fields = fields, packed = packed },
+		repr = ast::struct_type {
+			fields = fields, packed = packed, overlay = overlay,
+		},
 	})?;
 };
 
@@ -1448,7 +1481,21 @@ fn loop_expr(p: *parser) (ast::expr | lex::error | nomem) = {
 				},
 			};
 		};
-		init = alloc(binding_tail(p, h)?)?;
+		const first = binding_tail(p, h)?;
+		if (p.tok.kind == lex::kind::COMMA) {
+			let items: []*ast::expr = [];
+			append(items, alloc(first)?)?;
+			for (accept(p, lex::kind::COMMA)?) {
+				const next = parse_names(p, h.pos, h.is_const)?;
+				append(items, alloc(binding_tail(p, next)?)?)?;
+			};
+			init = alloc(ast::expr {
+				pos = first.pos,
+				repr = ast::binding_group { items = items },
+			})?;
+		} else {
+			init = alloc(first)?;
+		};
 		want(p, lex::kind::SEMICOLON, "očekáván středník")?;
 	};
 	const cond = alloc(expr(p)?)?;

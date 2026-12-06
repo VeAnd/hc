@@ -290,6 +290,9 @@ fn walk_func(
 	return typesys::lookup_func(&ctx.store, params, result, ft.variadism);
 };
 
+fn is_invalid(t: *typesys::_type) bool =
+	typesys::dealias(t).repr is typesys::invalid;
+
 fn walk_struct(
 	ctx: *context,
 	st: ast::struct_type,
@@ -298,7 +301,7 @@ fn walk_struct(
 	for (let i = 0z; i < len(st.fields); i += 1) {
 		const f = &st.fields[i];
 		for (let j = 0z; j < i; j += 1) {
-			if (st.fields[j].name == f.name) {
+			if (f.name != "" && st.fields[j].name == f.name) {
 				report(ctx, f.pos, "duplicitní jméno pole")?;
 			};
 		};
@@ -306,13 +309,19 @@ fn walk_struct(
 		if (is_opaque(member)) {
 			report(ctx, f.pos, "pole nemůže mít typ opaque")?;
 		};
+		if (f.name == "" && !is_invalid(member)
+				&& !(typesys::dealias(member).repr is typesys::struct_type)) {
+			report(ctx, f.pos,
+				"člen bez jména musí být struktura nebo union")?;
+		};
 		append(fields, typesys::field {
 			name = f.name,
 			off = 0,
 			_type = member,
 		})?;
 	};
-	return typesys::lookup_struct_packed(&ctx.store, fields, st.packed);
+	return typesys::lookup_aggregate(&ctx.store, fields, st.packed,
+		st.overlay);
 };
 
 fn walk_expr(ctx: *context, e: *ast::expr) (void | nomem) = {

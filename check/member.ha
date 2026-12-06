@@ -278,10 +278,7 @@ fn check_literal(
 	if (typesys::dealias(t).repr is typesys::invalid) {
 		return;
 	};
-	const count = match (typesys::dealias(t).repr) {
-	case let st: typesys::struct_type =>
-		yield len(st.fields);
-	case =>
+	if (!(typesys::dealias(t).repr is typesys::struct_type)) {
 		report(ctx, pos, "literál vyžaduje typ struktury")?;
 		return;
 	};
@@ -330,34 +327,10 @@ fn check_literal(
 		return;
 	};
 	if (l.autofill) {
-		const st = typesys::dealias(t).repr as typesys::struct_type;
-		for (let f .. st.fields) {
-			let present = false;
-			for (let i = 0z; i < len(l.fields); i += 1) {
-				if (l.fields[i].name == f.name) {
-					present = true;
-				};
-			};
-			if (present) {
-				continue;
-			};
-			match (default_value(ctx, pos, f._type)?) {
-			case let x: *expr =>
-				append(inits, field_init {
-					off = f.off, value = x, copies = 1,
-				})?;
-			case void =>
-				if (!l.undefined) {
-					report(ctx, pos,
-						"pole nemá výchozí hodnotu")?;
-					failed = true;
-				};
-			};
-		};
-		if (failed) {
+		if (!autofill_fields(ctx, pos, t, 0, l, &inits)?) {
 			return;
 		};
-	} else if (len(inits) != count) {
+	} else if (missing_field(t, l.fields)) {
 		report(ctx, pos, "chybí hodnota některého pole")?;
 		return;
 	};
@@ -407,6 +380,8 @@ fn strip_pointers(t: *typesys::_type) *typesys::_type = {
 	return result;
 };
 
+// Pole podle jména. Pole vložených struktur a unií se hledají také a jejich
+// posun se počítá od začátku rodiče.
 fn find_field(t: *typesys::_type, name: str) nullable *typesys::field = {
 	match (typesys::dealias(t).repr) {
 	case let st: typesys::struct_type =>
@@ -415,9 +390,58 @@ fn find_field(t: *typesys::_type, name: str) nullable *typesys::field = {
 				return f;
 			};
 		};
+		for (let f &.. st.fields) {
+			if (f.name != "") {
+				continue;
+			};
+			match (find_field(f._type, name)) {
+			case let inner: *typesys::field =>
+				return alloc(typesys::field {
+					name = inner.name,
+					off = f.off + inner.off,
+					_type = inner._type,
+				})!;
+			case null => void;
+			};
+		};
 	case => void;
 	};
 	return null;
+};
+
+// Má struktura (nebo union) pole tohoto jména, i vložené?
+fn has_field(t: *typesys::_type, name: str) bool = find_field(t, name) != null;
+
+// Pole, které literál bez "..." nezadal. Union pole nevyžaduje a členy
+// vložených unií také ne.
+fn missing_field(t: *typesys::_type, given: []ast::field_value) bool = {
+	const st = match (typesys::dealias(t).repr) {
+	case let st: typesys::struct_type =>
+		yield st;
+	case =>
+		return false;
+	};
+	if (st.overlay) {
+		return false;
+	};
+	for (let f .. st.fields) {
+		if (f.name == "") {
+			if (missing_field(f._type, given)) {
+				return true;
+			};
+			continue;
+		};
+		let present = false;
+		for (let item .. given) {
+			if (item.name == f.name) {
+				present = true;
+			};
+		};
+		if (!present) {
+			return true;
+		};
+	};
+	return false;
 };
 
 fn is_struct(t: *typesys::_type) bool =

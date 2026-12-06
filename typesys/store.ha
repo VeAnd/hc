@@ -16,6 +16,7 @@ export type field = struct {
 export type struct_type = struct {
 	fields: []field,
 	packed: bool, // "@packed": bez mezer mezi poli, zarovnání 1
+	overlay: bool, // "union": všechna pole začínají na posunu 0
 };
 
 export type array_type = struct {
@@ -124,11 +125,20 @@ export fn lookup_struct_packed(
 	s: *store,
 	fields: []field,
 	packed: bool,
+) (*_type | nomem) = lookup_aggregate(s, fields, packed, false);
+
+// Struktura, nebo (overlay) union, jejíž pole leží přes sebe.
+export fn lookup_aggregate(
+	s: *store,
+	fields: []field,
+	packed: bool,
+	overlay: bool,
 ) (*_type | nomem) = {
 	for (let t .. s.types) {
 		match (t.repr) {
 		case let other: struct_type =>
-			if (other.packed == packed && same_fields(other.fields, fields)) {
+			if (other.packed == packed && other.overlay == overlay
+					&& same_fields(other.fields, fields)) {
 				free(fields);
 				return t;
 			};
@@ -140,10 +150,22 @@ export fn lookup_struct_packed(
 		const member = if (packed) layout {
 			bytes = f._type.layout.bytes, alignment = 1,
 		} else f._type.layout;
-		f.off = add_field(&shape, member);
+		if (overlay) {
+			f.off = 0;
+			if (member.bytes > shape.bytes) {
+				shape.bytes = member.bytes;
+			};
+			if (member.alignment > shape.alignment) {
+				shape.alignment = member.alignment;
+			};
+		} else {
+			f.off = add_field(&shape, member);
+		};
 	};
 	finish_struct(&shape);
-	return add(s, shape, struct_type { fields = fields, packed = packed });
+	return add(s, shape, struct_type {
+		fields = fields, packed = packed, overlay = overlay,
+	});
 };
 
 // Číslo, kterým se v tagované unii značí člen t: jeho pořadí ve store plus

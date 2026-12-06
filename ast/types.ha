@@ -43,6 +43,7 @@ export type field = struct {
 export type struct_type = struct {
 	fields: []field,
 	packed: bool, // "@packed struct": bez mezer, zarovnání 1
+	overlay: bool, // "union { ... }": členy leží přes sebe
 };
 
 export type param = struct {

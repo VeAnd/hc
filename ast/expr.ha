@@ -10,12 +10,17 @@ export type expr = struct {
 		| tuple_literal | unpack_binding
 		| unary | cast | member
 		| struct_literal | array_literal | indexing | len_expr | size_expr
-		| slicing | match_guard | error_check | static_expr | static_binding),
+		| slicing | match_guard | error_check | static_expr | static_binding | binding_group),
 };
 
 // "static append(...)", "static assert(...)": volání s mimořádnou sémantikou
 export type static_expr = struct {
 	call: *expr, // vždy ast::call
+};
+
+// "let i = 0, j = 1" v hlavičce "for": vazby ve společném rozsahu
+export type binding_group = struct {
+	items: []*expr,
 };
 
 // "static let x = ...;": proměnná s trvalým úložištěm

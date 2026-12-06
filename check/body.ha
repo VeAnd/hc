@@ -211,6 +211,8 @@ fn check_stmt(
 	return match (e.repr) {
 	case let b: ast::binding =>
 		yield check_binding(ctx, e.pos, b)?;
+	case let g: ast::binding_group =>
+		yield check_binding_group(ctx, e.pos, g, result)?;
 	case let u: ast::unpack_binding =>
 		yield check_unpack(ctx, e.pos, u)?;
 	case let a: ast::assign =>
@@ -770,6 +772,35 @@ fn check_condition(
 };
 
 // Proměnná z první části "for" platí jen uvnitř smyčky.
+// Vazby v hlavičce "for" se kontrolují ve společném rozsahu a dají blok bez
+// vlastního rozsahu.
+fn check_binding_group(
+	ctx: *context,
+	pos: source::pos,
+	g: ast::binding_group,
+	result: *typesys::_type,
+) (*expr | void | nomem) = {
+	let exprs: []*expr = [];
+	let failed = false;
+	for (let item .. g.items) {
+		match (check_stmt(ctx, item, result)?) {
+		case let x: *expr =>
+			append(exprs, x)?;
+		case void =>
+			failed = true;
+		};
+	};
+	if (failed) {
+		return;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = void_type(ctx)?,
+		terminates = false,
+		value = block { exprs = exprs, has_yield = false, id = 0 },
+	})?;
+};
+
 fn check_for(
 	ctx: *context,
 	pos: source::pos,
