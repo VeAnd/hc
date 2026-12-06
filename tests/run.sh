@@ -192,6 +192,7 @@ run sizes 42
 run autofill 42
 run statics 42
 built never 42 tests/never.hc tests/never.c tests/wrap.c
+built iflet 42 tests/iflet.hc tests/wrap.c
 run unbounded 42
 run overlay 42
 built build-c 42 tests/names.hc tests/names.c tests/wrap.c

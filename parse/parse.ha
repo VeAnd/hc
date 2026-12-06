@@ -1423,6 +1423,9 @@ fn conditional(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
 	want(p, lex::kind::IF, "očekáváno 'if'")?;
 	want(p, lex::kind::LPAREN, "očekávána '('")?;
+	if (p.tok.kind == lex::kind::LET || p.tok.kind == lex::kind::CONST) {
+		return conditional_binding(p, pos);
+	};
 	const cond = alloc(expr(p)?)?;
 	want(p, lex::kind::RPAREN, "očekávána ')'")?;
 	const then = alloc(branch(p)?)?;
@@ -1439,6 +1442,74 @@ fn conditional(p: *parser) (ast::expr | lex::error | nomem) = {
 			otherwise = otherwise,
 		},
 	};
+};
+
+// "if (let x: T = výraz) větev [else větev]": větev true se vybere, má-li
+// výraz typ T; je to totéž co "match (výraz) { case let x: T => větev; case =>
+// else }".
+fn conditional_binding(
+	p: *parser,
+	pos: source::pos,
+) (ast::expr | lex::error | nomem) = {
+	const is_const = advance(p)?.kind == lex::kind::CONST;
+	const n = want(p, lex::kind::IDENT, "očekáváno jméno")?;
+	const bound = strings::dup(n.text)?;
+	want(p, lex::kind::COLON, "očekávána ':'")?;
+	const t = type_ref(p)?;
+	want(p, lex::kind::EQUAL, "očekáváno '='")?;
+	const value = alloc(expr(p)?)?;
+	want(p, lex::kind::RPAREN, "očekávána ')'")?;
+	const then = alloc(branch(p)?)?;
+	let otherwise: nullable *ast::expr = null;
+	if (accept(p, lex::kind::ELSE)?) {
+		otherwise = alloc(branch(p)?)?;
+	};
+	match_count += 1;
+	const subject = strings::concat("$match",
+		strconv::u64tos(match_count))?;
+	let items: []*ast::expr = [];
+	append(items, alloc(ast::expr {
+		pos = pos,
+		repr = ast::binding {
+			name = bound,
+			is_const = is_const,
+			_type = null,
+			init = alloc(ast::expr {
+				pos = pos,
+				repr = ast::type_assert {
+					operand = name_expr(pos, subject)?,
+					_type = t,
+				},
+			})?,
+		},
+	})?)?;
+	append(items, then)?;
+	let conds: []nullable *ast::expr = [];
+	let bodies: []*ast::expr = [];
+	let kinds: []nullable *ast::_type = [];
+	append(kinds, t)?;
+	append(conds, alloc(ast::expr {
+		pos = pos,
+		repr = ast::type_test {
+			operand = name_expr(pos, subject)?,
+			_type = t,
+		},
+	})?)?;
+	append(bodies, alloc(ast::expr {
+		pos = pos,
+		repr = ast::block { label = "", exprs = items },
+	})?)?;
+	append(conds, null)?;
+	append(bodies, match (otherwise) {
+	case let e: *ast::expr =>
+		yield e;
+	case null =>
+		yield alloc(ast::expr {
+			pos = pos,
+			repr = ast::block { label = "", exprs = [] },
+		})?;
+	})?;
+	return match_chain(pos, value, subject, conds, bodies, kinds, true)?;
 };
 
 // "for ([vazba;] podmínka[; krok]) tělo"
@@ -1658,6 +1729,21 @@ fn match_expr(p: *parser) (ast::expr | lex::error | nomem) = {
 	if (len(bodies) == 0) {
 		return fail(p, "'match' potřebuje aspoň jeden případ");
 	};
+	return match_chain(pos, value, subject, conds, bodies, kinds,
+		has_default);
+};
+
+// Složí případy "match" do řetězu "if" nad pomocnou proměnnou. Společné pro
+// "match" a "if (let x: T = ...)".
+fn match_chain(
+	pos: source::pos,
+	value: *ast::expr,
+	subject: str,
+	conds: []nullable *ast::expr,
+	bodies: []*ast::expr,
+	kinds: []nullable *ast::_type,
+	has_default: bool,
+) (ast::expr | nomem) = {
 	let chain = bodies[len(bodies) - 1];
 	for (let i = len(bodies) - 1; i > 0; i -= 1) {
 		chain = alloc(ast::expr {
