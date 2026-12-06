@@ -3,7 +3,7 @@ use source;
 export type expr = struct {
 	pos: source::pos, // u operátoru jeho pozice
 	repr: (u64 | bool | name | void_literal | undefined_literal | string_literal | binary
-		| typed_literal | rune_literal
+		| typed_literal | float_literal | rune_literal
 		| block | return_expr | binding | assign | call | if_expr
 		| for_loop | for_each | break_stmt | continue_stmt | switch_expr | yield_expr
 		| defer_expr | null_literal | type_test | type_assert
@@ -48,6 +48,13 @@ export type binary = struct {
 export type typed_literal = struct {
 	value: u64,
 	kind: builtin,
+};
+
+// Číslo s plovoucí řádovou čárkou: "1.5", "2e-3", "1f32". Bez přípony
+// (kind je void) má typ podle očekávání a jinak f64.
+export type float_literal = struct {
+	value: f64,
+	kind: (builtin | void),
 };
 
 // Literál rune

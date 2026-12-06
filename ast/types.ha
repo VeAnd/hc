@@ -27,6 +27,8 @@ export type builtin = enum {
 	RUNE,
 	UINTPTR,
 	NEVER, // jen jako výsledek funkce, která se nevrací
+	F32,
+	F64,
 };
 
 export type pointer = struct {

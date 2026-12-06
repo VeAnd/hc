@@ -204,3 +204,31 @@ use strings;
 	assert(next(&l)!.kind == kind::DEFER);
 	assert(next(&l)!.kind == kind::IDENT);
 };
+
+@test fn floats() void = {
+	const good: [_](str, f64, str) = [
+		("1.5", 1.5, ""), ("0.000", 0.0, ""), ("2e-3", 0.002, ""),
+		("1.0e+2", 100.0, ""), ("1_0.2_5", 10.25, ""),
+		("3f64", 3.0, "f64"), ("0.5f32", 0.5, "f32"),
+		("1.7976931348623157e+308", 1.7976931348623157e+308, ""),
+	];
+	for (let g .. good) {
+		assert(is_float_literal(g.0));
+		const n = parse_float(g.0)!;
+		assert(n.value == g.1);
+		assert(n.suffix == g.2);
+	};
+	assert(!is_float_literal("0x1f32"));
+	assert(!is_float_literal("1e5"));
+	assert(is_float_literal("1e-5"));
+	for (let b .. ["1.", "1.e3", "1.5e", "01.5", "1._5", "1e-", "1.5k"]) {
+		assert(!is_float_literal(b) || parse_float(b) is bad_number);
+	};
+	// "t.0.1" jsou dvě čísla za tečkami, ne desetinné číslo
+	let l = init(strings::toutf8("t.0.1"), 0);
+	assert(next(&l)!.kind == kind::IDENT);
+	assert(next(&l)!.kind == kind::DOT);
+	assert(next(&l)!.text == "0");
+	assert(next(&l)!.kind == kind::DOT);
+	assert(next(&l)!.text == "1");
+};

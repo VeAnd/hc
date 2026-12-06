@@ -335,6 +335,22 @@ fn emit_inst(out: io::handle, i: ir::inst) (void | io::error) = {
 		fmt::fprint(out, ", ")?;
 		emit_value(out, c.right)?;
 		fmt::fprintln(out)?;
+	case let f: ir::fconst =>
+		// bity se zapíšou jako celé číslo a přepíšou na float
+		const (int_class, cast_class): (str, str) =
+			if (f.class == ir::class::S) ("w", "s") else ("l", "d");
+		fmt::fprintfln(out, "\t%t{}.bits ={} copy {}",
+			f.dest.id, int_class, f.bits: i64)?;
+		fmt::fprintfln(out, "\t%t{} ={} cast %t{}.bits",
+			f.dest.id, cast_class, f.dest.id)?;
+	case let n: ir::negate =>
+		fmt::fprintfln(out, "\t%t{} ={} neg %t{}",
+			n.dest.id, letter(n.class), n.value.id)?;
+	case let c: ir::convert =>
+		fmt::fprintf(out, "\t%t{} ={} {} ",
+			c.dest.id, letter(c.to), convop_name(c.op))?;
+		emit_value(out, c.value)?;
+		fmt::fprintln(out)?;
 	case let c: ir::call =>
 		fmt::fprint(out, "\t")?;
 		match (c.result) {
@@ -416,6 +432,39 @@ fn condition(r: ir::relation) str = {
 		yield "ugt";
 	case ir::relation::UGE =>
 		yield "uge";
+	case ir::relation::FLT =>
+		yield "lt";
+	case ir::relation::FLE =>
+		yield "le";
+	case ir::relation::FGT =>
+		yield "gt";
+	case ir::relation::FGE =>
+		yield "ge";
+	};
+};
+
+fn convop_name(op: ir::convop) str = {
+	return switch (op) {
+	case ir::convop::SWTOF =>
+		yield "swtof";
+	case ir::convop::UWTOF =>
+		yield "uwtof";
+	case ir::convop::SLTOF =>
+		yield "sltof";
+	case ir::convop::ULTOF =>
+		yield "ultof";
+	case ir::convop::STOSI =>
+		yield "stosi";
+	case ir::convop::STOUI =>
+		yield "stoui";
+	case ir::convop::DTOSI =>
+		yield "dtosi";
+	case ir::convop::DTOUI =>
+		yield "dtoui";
+	case ir::convop::EXTS =>
+		yield "exts";
+	case ir::convop::TRUNCD =>
+		yield "truncd";
 	};
 };
 
@@ -425,6 +474,10 @@ fn letter(c: ir::class) str = {
 		yield "w";
 	case ir::class::L =>
 		yield "l";
+	case ir::class::S =>
+		yield "s";
+	case ir::class::D =>
+		yield "d";
 	};
 };
 

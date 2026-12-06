@@ -27,6 +27,10 @@ export fn builtin(b: ast::builtin) layout = {
 	case ast::builtin::INT, ast::builtin::UINT, ast::builtin::I32,
 			ast::builtin::U32, ast::builtin::RUNE =>
 		yield layout { bytes = 4, alignment = 4 };
+	case ast::builtin::F32 =>
+		yield layout { bytes = 4, alignment = 4 };
+	case ast::builtin::F64 =>
+		yield layout { bytes = 8, alignment = 8 };
 	case ast::builtin::SIZE, ast::builtin::I64, ast::builtin::U64,
 			ast::builtin::UINTPTR =>
 		yield layout { bytes = 8, alignment = 8 };
@@ -41,12 +45,16 @@ export fn is_integer(b: ast::builtin) bool = {
 	switch (b) {
 	case ast::builtin::BOOL, ast::builtin::STR, ast::builtin::VOID,
 			ast::builtin::OPAQUE, ast::builtin::RUNE,
-			ast::builtin::NEVER =>
+			ast::builtin::NEVER, ast::builtin::F32,
+			ast::builtin::F64 =>
 		return false;
 	case =>
 		return true;
 	};
 };
+
+export fn is_float(b: ast::builtin) bool =
+	b == ast::builtin::F32 || b == ast::builtin::F64;
 
 // Celočíselný typ se znaménkem.
 export fn is_signed(b: ast::builtin) bool = {

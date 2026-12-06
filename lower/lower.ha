@@ -179,7 +179,8 @@ fn lower_expr(
 ) (u64 | ir::temp | void | error | nomem) = {
 	return match (e.value) {
 	case let n: u64 =>
-		yield n;
+		yield if (is_float(e.result)) float_constant(bld, e.result, n)?
+			else n;
 	case let v: bool =>
 		yield if (v) 1u64 else 0u64;
 	case void =>
@@ -298,6 +299,31 @@ fn lower_expr(
 	};
 };
 
+// Konstanta typu f32 nebo f64: bity IEEE 754 se do registru dostanou
+// pomocí fconst.
+fn float_constant(
+	bld: *builder,
+	t: *typesys::_type,
+	bits: u64,
+) (ir::temp | error | nomem) = {
+	const dest = new_temp(bld);
+	append(bld.insts, ir::fconst {
+		dest = dest,
+		class = class_of(t)?,
+		bits = bits,
+	})?;
+	return dest;
+};
+
+fn is_float(t: *typesys::_type) bool = {
+	match (typesys::dealias(t).repr) {
+	case let b: ast::builtin =>
+		return typesys::is_float(b);
+	case => void;
+	};
+	return false;
+};
+
 fn lower_binary(
 	bld: *builder,
 	t: *typesys::_type,
@@ -305,7 +331,7 @@ fn lower_binary(
 ) (ir::temp | error | nomem) = {
 	const left = operand(bld, b.left)?;
 	const right = operand(bld, b.right)?;
-	const op = operation(b.op, !is_signed(t));
+	const op = operation(b.op, !is_signed(t) && !is_float(t));
 	return binary_inst(bld, t, op, left, right);
 };
 
@@ -1027,6 +1053,9 @@ fn lower_cast(
 	const from = c.operand.result;
 	const from_class = class_of(from)?;
 	const to_class = class_of(t)?;
+	if (is_float(from) || is_float(t)) {
+		return float_cast(bld, from, t, value);
+	};
 	if (to_class == ir::class::L && from_class == ir::class::W) {
 		// rozšíření se řídí znaménkem zdrojového typu
 		return extend(bld, to_class, 4, is_signed(from), value)?;
@@ -1043,6 +1072,49 @@ fn lower_cast(
 	return value;
 };
 
+// Přetypování, na kterém se podílí f32 nebo f64.
+fn float_cast(
+	bld: *builder,
+	from: *typesys::_type,
+	to: *typesys::_type,
+	value: (u64 | ir::temp),
+) (ir::temp | error | nomem) = {
+	const from_class = class_of(from)?;
+	const to_class = class_of(to)?;
+	const dest = new_temp(bld);
+	let op: ir::convop = ir::convop::EXTS;
+	let source = value;
+	if (is_float(from) && is_float(to)) {
+		if (from_class == to_class) {
+			return value: ir::temp;
+		};
+		op = if (to_class == ir::class::D) ir::convop::EXTS
+			else ir::convop::TRUNCD;
+	} else if (is_float(to)) {
+		// celé číslo na float; užší než 32 bitů už je v registru
+		// rozšířené podle znaménka
+		const signed = is_signed(from);
+		op = if (from_class == ir::class::W)
+			(if (signed) ir::convop::SWTOF else ir::convop::UWTOF)
+			else (if (signed) ir::convop::SLTOF else ir::convop::ULTOF);
+	} else {
+		const signed = is_signed(to);
+		op = if (from_class == ir::class::S)
+			(if (signed) ir::convop::STOSI else ir::convop::STOUI)
+			else (if (signed) ir::convop::DTOSI else ir::convop::DTOUI);
+	};
+	append(bld.insts, ir::convert {
+		dest = dest,
+		to = to_class,
+		op = op,
+		value = source,
+	})?;
+	if (!is_float(to)) {
+		return normalize(bld, to, dest);
+	};
+	return dest;
+};
+
 // "-x" je "0 - x", "!x" je porovnání s nulou. "&" a "*" mají v typovaném
 // stromu vlastní uzly.
 fn lower_unary(
@@ -1053,6 +1125,15 @@ fn lower_unary(
 	const value = operand(bld, u.operand)?;
 	switch (u.op) {
 	case ast::unop::NEG =>
+		if (is_float(t)) {
+			const dest = new_temp(bld);
+			append(bld.insts, ir::negate {
+				dest = dest,
+				class = class_of(t)?,
+				value = value: ir::temp,
+			})?;
+			return dest;
+		};
 		return binary_inst(bld, t, ir::op::SUB, 0u64, value);
 	case ast::unop::NOT =>
 		const class = class_of(t)?;
@@ -1873,7 +1954,8 @@ fn lower_compare(
 	append(bld.insts, ir::compare {
 		dest = dest,
 		operands = class,
-		rel = relation(b.op, !is_signed(b.left.result)),
+		rel = if (is_float(b.left.result)) float_relation(b.op)
+			else relation(b.op, !is_signed(b.left.result)),
 		left = left,
 		right = right,
 	})?;
@@ -2335,6 +2417,25 @@ fn operation(op: ast::binop, unsigned: bool) ir::op = {
 	};
 };
 
+fn float_relation(op: ast::binop) ir::relation = {
+	return switch (op) {
+	case ast::binop::EQ =>
+		yield ir::relation::EQ;
+	case ast::binop::NE =>
+		yield ir::relation::NE;
+	case ast::binop::LT =>
+		yield ir::relation::FLT;
+	case ast::binop::LE =>
+		yield ir::relation::FLE;
+	case ast::binop::GT =>
+		yield ir::relation::FGT;
+	case ast::binop::GE =>
+		yield ir::relation::FGE;
+	case =>
+		abort("není porovnání");
+	};
+};
+
 fn relation(op: ast::binop, unsigned: bool) ir::relation = {
 	return switch (op) {
 	case ast::binop::EQ =>
@@ -2419,6 +2520,12 @@ fn result_class(t: *typesys::_type) (ir::class | void | error) = {
 	case let b: ast::builtin =>
 		if (b == ast::builtin::VOID || b == ast::builtin::NEVER) {
 			return;
+		};
+		if (b == ast::builtin::F32) {
+			return ir::class::S;
+		};
+		if (b == ast::builtin::F64) {
+			return ir::class::D;
 		};
 		if (b != ast::builtin::STR) {
 			return if (typesys::builtin(b).bytes == 8) ir::class::L

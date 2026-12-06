@@ -108,7 +108,7 @@ fn default_value(
 ) (*expr | void | nomem) = {
 	const value: (u64 | bool | string_constant | struct_literal) =
 		if (is_bool(t)) false
-		else if (is_integer(t) || is_rune(t) || is_nullable(t)) 0u64
+		else if (is_integer(t) || is_float(t) || is_rune(t) || is_nullable(t)) 0u64
 		else if (is_string(t)) string_constant { data = "" }
 		else match (typesys::dealias(t).repr) {
 		case typesys::slice_type =>

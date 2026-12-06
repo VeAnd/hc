@@ -6,6 +6,7 @@ export type lexer = struct {
 	data: []u8,
 	off: size,
 	pos: source::pos, // pozice znaku na offsetu off; col se počítá v bajtech
+	after_dot: bool, // předchozí token byla ".": "t.0.1" není desetinné číslo
 };
 
 export type error = !source::diag;
@@ -16,11 +17,18 @@ export fn init(data: []u8, file: source::file_id) lexer = {
 		data = data,
 		off = 0,
 		pos = source::pos { file = file, line = 1, col = 1 },
+		after_dot = false,
 	};
 };
 
 // Vrátí další token. Na konci vstupu vrací opakovaně EOF.
 export fn next(l: *lexer) (token | error) = {
+	const tok = next_token(l)?;
+	l.after_dot = tok.kind == kind::DOT;
+	return tok;
+};
+
+fn next_token(l: *lexer) (token | error) = {
 	skip(l);
 	const pos = l.pos;
 	const start = l.off;
@@ -211,20 +219,37 @@ fn attribute(l: *lexer, pos: source::pos, start: size) (token | error) = {
 fn number_token(l: *lexer, pos: source::pos, start: size) (token | error) = {
 	const prefixed = l.data[start] == '0' && l.off < len(l.data)
 		&& (peek(l) == 'x' || peek(l) == 'o' || peek(l) == 'b');
+	let fraction = false;
 	for (true) {
 		const c = peek(l);
 		if (is_name(c)) {
 			advance(l);
-		} else if (c == '+' && !prefixed && l.off + 1 < len(l.data)
+		} else if ((c == '+' || c == '-') && !prefixed
+				&& l.off + 1 < len(l.data)
 				&& (l.data[l.off - 1] == 'e'
 					|| l.data[l.off - 1] == 'E')
 				&& ascii::isdigit(l.data[l.off + 1]: u32: rune)) {
+			advance(l);
+		} else if (c == '.' && !prefixed && !fraction && !l.after_dot
+				&& l.off + 1 < len(l.data)
+				&& ascii::isdigit(l.data[l.off + 1]: u32: rune)
+				&& only_digits(text(l, start))) {
+			fraction = true;
 			advance(l);
 		} else {
 			break;
 		};
 	};
 	const literal = text(l, start);
+	if (is_float_literal(literal)) {
+		match (parse_float(literal)) {
+		case float_number =>
+			return token { kind = kind::NUMBER, pos = pos,
+				text = literal };
+		case bad_number =>
+			return source::diag { at = pos, msg = "neplatné číslo" }: error;
+		};
+	};
 	match (parse_number(literal)) {
 	case number => void;
 	case bad_number =>
@@ -284,6 +309,15 @@ fn follow(l: *lexer, second: rune, pair: kind, single: kind) kind = {
 	};
 	advance(l);
 	return pair;
+};
+
+fn only_digits(s: str) bool = {
+	for (let c .. strings::toutf8(s)) {
+		if (!ascii::isdigit(c: u32: rune) && c != '_') {
+			return false;
+		};
+	};
+	return true;
 };
 
 fn is_name(r: rune) bool = ascii::isalnum(r) || r == '_';

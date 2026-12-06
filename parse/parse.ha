@@ -771,6 +771,10 @@ fn named(id: ast::ident) (ast::builtin | ast::name) = {
 			return ast::builtin::U32;
 		case "u64" =>
 			return ast::builtin::U64;
+		case "f32" =>
+			return ast::builtin::F32;
+		case "f64" =>
+			return ast::builtin::F64;
 		case => void;
 		};
 	};
@@ -1253,6 +1257,28 @@ fn primary(p: *parser) (ast::expr | lex::error | nomem) = {
 // Číslo bez přípony má jen hodnotu, s příponou i typ.
 fn number_literal(p: *parser) (ast::expr | lex::error | nomem) = {
 	const pos = p.tok.pos;
+	if (lex::is_float_literal(p.tok.text)) {
+		const f = match (lex::parse_float(advance(p)?.text)) {
+		case let f: lex::float_number =>
+			yield f;
+		case =>
+			return fail(p, "neplatné číslo");
+		};
+		return ast::expr {
+			pos = pos,
+			repr = ast::float_literal {
+				value = f.value,
+				kind = switch (f.suffix) {
+				case "f32" =>
+					yield ast::builtin::F32;
+				case "f64" =>
+					yield ast::builtin::F64;
+				case =>
+					yield void;
+				},
+			},
+		};
+	};
 	const n = match (lex::parse_number(advance(p)?.text)) {
 	case let n: lex::number =>
 		yield n;

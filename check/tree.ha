@@ -429,6 +429,8 @@ fn check_expr(
 		yield check_constant(ctx, e.pos, n, expected)?;
 	case let l: ast::typed_literal =>
 		yield check_typed_literal(ctx, e.pos, l, expected)?;
+	case let f: ast::float_literal =>
+		yield check_float_literal(ctx, e.pos, f, expected)?;
 	case let r: ast::rune_literal =>
 		yield check_rune(ctx, e.pos, r, expected)?;
 	case let v: bool =>
@@ -529,6 +531,33 @@ fn check_typed_literal(
 	})?;
 };
 
+// Číslo s plovoucí řádovou čárkou: hodnota se uloží jako bity IEEE 754.
+fn check_float_literal(
+	ctx: *context,
+	pos: source::pos,
+	l: ast::float_literal,
+	expected: *typesys::_type,
+) (*expr | void | nomem) = {
+	if (!is_float(expected)) {
+		report(ctx, pos, "hodnota neodpovídá typu")?;
+		return;
+	};
+	match (l.kind) {
+	case let k: ast::builtin =>
+		if (k != kind_of(expected)) {
+			report(ctx, pos, "hodnota neodpovídá typu")?;
+			return;
+		};
+	case void => void;
+	};
+	return alloc(expr {
+		pos = pos,
+		result = expected,
+		terminates = false,
+		value = eval::float_bits(kind_of(expected), l.value),
+	})?;
+};
+
 fn check_rune(
 	ctx: *context,
 	pos: source::pos,
@@ -573,8 +602,15 @@ fn check_binary(
 	b: ast::binary,
 	expected: *typesys::_type,
 ) (*expr | void | nomem) = {
-	if (!is_integer(expected)) {
-		report(ctx, pos, "aritmetika vyžaduje celočíselný typ")?;
+	if (is_float(expected)) {
+		if (b.op != ast::binop::ADD && b.op != ast::binop::SUB
+				&& b.op != ast::binop::MUL
+				&& b.op != ast::binop::DIV) {
+			report(ctx, pos, "tuto operaci float nepodporuje")?;
+			return;
+		};
+	} else if (!is_integer(expected)) {
+		report(ctx, pos, "aritmetika vyžaduje číselný typ")?;
 		return;
 	};
 	if (unrelated_operands(ctx, b)?) {
@@ -628,6 +664,9 @@ fn is_bad_shift(op: ast::binop, right: *expr, t: *typesys::_type) bool = {
 // Dělení konstantní nulou, i když vznikne až výpočtem.
 fn is_zero_division(op: ast::binop, right: *expr) bool = {
 	if (op != ast::binop::DIV && op != ast::binop::MOD) {
+		return false;
+	};
+	if (is_float(right.result)) {
 		return false;
 	};
 	return match (constant_value(right)) {
@@ -687,9 +726,9 @@ fn check_unary(
 			return;
 		};
 	case ast::unop::NEG =>
-		if (!is_integer(expected)) {
+		if (!is_integer(expected) && !is_float(expected)) {
 			report(ctx, pos,
-				"unární minus vyžaduje celočíselný typ")?;
+				"unární minus vyžaduje číselný typ")?;
 			return;
 		};
 	case ast::unop::BNOT =>
@@ -763,7 +802,10 @@ fn check_cast(
 		yield t;
 	case void =>
 		// samotné konstanty a literály pole dostanou rovnou cílový typ
-		yield if (is_integer(target)
+		yield if (is_float(target) && flexible_float(c.operand)) target
+			else if (flexible_float(c.operand))
+				typesys::lookup_builtin(&ctx.store, ast::builtin::F64)?
+			else if (is_integer(target)
 				|| c.operand.repr is ast::array_literal) target
 			else typesys::lookup_builtin(&ctx.store,
 				ast::builtin::INT)?;
@@ -772,6 +814,8 @@ fn check_cast(
 		return;
 	};
 	if (!(is_integer_like(from) && is_integer_like(target))
+			&& !((is_float(from) || is_integer(from))
+				&& (is_float(target) || is_integer(target)))
 			&& !(is_pointer(from) && is_pointer(target))
 			&& !(is_unbounded_pointer(target) && is_slice_of(from, target))
 			&& !((is_pointer(from) || is_nullable(from)) && is_uintptr(target))
@@ -941,7 +985,8 @@ fn check_comparison(
 		report(ctx, pos, "výsledkem porovnání je bool")?;
 		return;
 	};
-	// typ operandů určí ten z nich, který ho má; jinak int
+	// typ operandů určí ten z nich, který ho má; jinak int (u čísel
+	// s tečkou f64)
 	let hint = infer(ctx, b.left)?;
 	match (hint) {
 	case void =>
@@ -975,7 +1020,9 @@ fn check_comparison(
 	case let t: *typesys::_type =>
 		yield t;
 	case void =>
-		yield typesys::lookup_builtin(&ctx.store, ast::builtin::INT)?;
+		yield typesys::lookup_builtin(&ctx.store,
+			if (flexible_float(b.left) || flexible_float(b.right))
+				ast::builtin::F64 else ast::builtin::INT)?;
 	};
 	if (typesys::dealias(t).repr is typesys::invalid) {
 		return;
@@ -985,7 +1032,7 @@ fn check_comparison(
 		return;
 	};
 	const equality = b.op == ast::binop::EQ || b.op == ast::binop::NE;
-	if (!is_integer(t) && !(equality && (is_bool(t) || is_rune(t)
+	if (!is_integer(t) && !is_float(t) && !(equality && (is_bool(t) || is_rune(t)
 			|| is_pointer(t) || is_nullable(t) || is_string(t)))) {
 		report(ctx, pos, "tyto hodnoty nelze porovnat")?;
 		return;
@@ -1021,6 +1068,13 @@ fn infer(
 		return typesys::lookup_builtin(&ctx.store, ast::builtin::BOOL)?;
 	case let l: ast::typed_literal =>
 		return typesys::lookup_builtin(&ctx.store, l.kind)?;
+	case let f: ast::float_literal =>
+		match (f.kind) {
+		case let k: ast::builtin =>
+			return typesys::lookup_builtin(&ctx.store, k)?;
+		case void =>
+			return; // typ dá okolí, jinak f64
+		};
 	case ast::rune_literal =>
 		return typesys::lookup_builtin(&ctx.store, ast::builtin::RUNE)?;
 	case ast::void_literal =>
@@ -1456,7 +1510,7 @@ fn is_opaque_pointer(t: *typesys::_type) bool = {
 
 // Typy, které se vejdou do jednoho registru a umíme je uložit.
 fn is_scalar(t: *typesys::_type) bool =
-	is_integer(t) || is_bool(t) || is_rune(t) || is_pointer(t)
+	is_integer(t) || is_float(t) || is_bool(t) || is_rune(t) || is_pointer(t)
 		|| is_nullable(t);
 
 // Ukazatel na neomezené pole "*[*]T"?
@@ -1539,6 +1593,32 @@ fn is_rune(t: *typesys::_type) bool = {
 
 // Typy, mezi kterými se smí přetypovat jako mezi čísly.
 fn is_integer_like(t: *typesys::_type) bool = is_integer(t) || is_rune(t);
+
+fn is_float(t: *typesys::_type) bool = {
+	match (typesys::dealias(t).repr) {
+	case let b: ast::builtin =>
+		return typesys::is_float(b);
+	case => void;
+	};
+	return false;
+};
+
+// Číslo s plovoucí řádovou čárkou bez zapsaného typu: "1.5", "-2.0" nebo
+// výpočet z nich. Typ dostane z okolí, jinak je to f64.
+fn flexible_float(e: *ast::expr) bool = {
+	match (e.repr) {
+	case let f: ast::float_literal =>
+		return f.kind is void;
+	case let u: ast::unary =>
+		return u.op == ast::unop::NEG && flexible_float(u.operand);
+	case let b: ast::binary =>
+		return (b.op == ast::binop::ADD || b.op == ast::binop::SUB
+			|| b.op == ast::binop::MUL || b.op == ast::binop::DIV)
+			&& flexible_float(b.left) && flexible_float(b.right);
+	case => void;
+	};
+	return false;
+};
 
 fn is_integer(t: *typesys::_type) bool = {
 	match (typesys::dealias(t).repr) {

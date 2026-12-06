@@ -1,5 +1,6 @@
 // Celočíselné literály: soustava, oddělovače, exponent a přípona.
 use ascii;
+use strconv;
 use strings;
 
 export type number = struct {
@@ -128,4 +129,128 @@ fn digit(c: rune, radix: u64) (u64 | void) = {
 		return;
 	};
 	return n;
+};
+
+// Literál s plovoucí řádovou čárkou: desítkový, s tečkou, se záporným
+// exponentem nebo s příponou f32/f64.
+export type float_number = struct {
+	value: f64,
+	suffix: str, // "", "f32" nebo "f64"
+};
+
+export fn is_float_literal(literal: str) bool = {
+	const data = strings::toutf8(literal);
+	if (len(data) > 1 && data[0] == '0' && (data[1] == 'x'
+			|| data[1] == 'o' || data[1] == 'b')) {
+		return false;
+	};
+	if (strings::hassuffix(literal, "f32")
+			|| strings::hassuffix(literal, "f64")) {
+		return true;
+	};
+	for (let i = 0z; i < len(data); i += 1) {
+		if (data[i] == '.') {
+			return true;
+		};
+		if ((data[i] == 'e' || data[i] == 'E') && i + 1 < len(data)
+				&& data[i + 1] == '-') {
+			return true;
+		};
+	};
+	return false;
+};
+
+export fn parse_float(literal: str) (float_number | bad_number) = {
+	let body = literal;
+	let suffix = "";
+	if (strings::hassuffix(literal, "f32")
+			|| strings::hassuffix(literal, "f64")) {
+		suffix = strings::sub(literal, len(literal) - 3, strings::end);
+		body = strings::sub(literal, 0, len(literal) - 3);
+	};
+	const data = strings::toutf8(body);
+	let clean: []u8 = [];
+	defer free(clean);
+	let i = 0z;
+	// celá část: číslice a oddělovače, nesmí začínat nulou
+	let digits = 0z;
+	let last_separator = false;
+	for (i < len(data); i += 1) {
+		const c = data[i];
+		if (c == '_') {
+			if (digits == 0 || last_separator) {
+				return bad_number;
+			};
+			last_separator = true;
+			continue;
+		} else if (c >= '0' && c <= '9') {
+			last_separator = false;
+			digits += 1;
+			append(clean, c)!;
+		} else {
+			break;
+		};
+	};
+	if (digits == 0 || last_separator) {
+		return bad_number;
+	};
+	if (len(clean) > 1 && clean[0] == '0') {
+		return bad_number;
+	};
+	if (i < len(data) && data[i] == '.') {
+		append(clean, '.')!;
+		i += 1;
+		digits = 0;
+		last_separator = false;
+		for (i < len(data); i += 1) {
+			const c = data[i];
+			if (c == '_') {
+				if (digits == 0 || last_separator) {
+					return bad_number;
+				};
+				last_separator = true;
+			} else if (c >= '0' && c <= '9') {
+				last_separator = false;
+				digits += 1;
+				append(clean, c)!;
+			} else {
+				break;
+			};
+		};
+		if (digits == 0 || last_separator) {
+			return bad_number;
+		};
+	};
+	if (i < len(data) && (data[i] == 'e' || data[i] == 'E')) {
+		append(clean, 'e')!;
+		i += 1;
+		if (i < len(data) && (data[i] == '+' || data[i] == '-')) {
+			append(clean, data[i])!;
+			i += 1;
+		};
+		digits = 0;
+		for (i < len(data) && data[i] >= '0' && data[i] <= '9'; i += 1) {
+			append(clean, data[i])!;
+			digits += 1;
+		};
+		if (digits == 0) {
+			return bad_number;
+		};
+	};
+	if (i != len(data)) {
+		return bad_number;
+	};
+	const value = match (strconv::stof64(strings::fromutf8_unsafe(clean))) {
+	case let f: f64 =>
+		yield f;
+	case =>
+		return bad_number;
+	};
+	if (suffix == "f32") {
+		const narrowed = value: f32;
+		if (narrowed == narrowed && (narrowed: f64) - (narrowed: f64) != 0.0) {
+			return bad_number; // nevejde se do f32
+		};
+	};
+	return float_number { value = value, suffix = suffix };
 };

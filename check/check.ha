@@ -329,6 +329,7 @@ fn walk_expr(ctx: *context, e: *ast::expr) (void | nomem) = {
 	case u64 => void;
 	case bool => void;
 	case ast::typed_literal => void;
+	case ast::float_literal => void;
 	case ast::rune_literal => void;
 	case ast::void_literal => void;
 	case ast::undefined_literal => void;

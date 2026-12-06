@@ -4,6 +4,8 @@
 export type class = enum {
 	W, // 32 bitů
 	L, // 64 bitů
+	S, // float, 32 bitů
+	D, // float, 64 bitů
 };
 
 // Dočasná hodnota, v QBE "%t0".
@@ -113,6 +115,46 @@ export type relation = enum {
 	ULE,
 	UGT,
 	UGE,
+	// porovnání čísel s plovoucí řádovou čárkou (rovnost jako EQ, NE)
+	FLT,
+	FLE,
+	FGT,
+	FGE,
+};
+
+// dest (třída S nebo D) = float s danými bity IEEE 754
+export type fconst = struct {
+	dest: temp,
+	class: class,
+	bits: u64,
+};
+
+// dest = -value, třída S nebo D
+export type negate = struct {
+	dest: temp,
+	class: class,
+	value: temp,
+};
+
+export type convop = enum {
+	SWTOF, // w se znaménkem na float
+	UWTOF,
+	SLTOF, // l se znaménkem na float
+	ULTOF,
+	STOSI, // float s na celé číslo se znaménkem
+	STOUI,
+	DTOSI, // float d na celé číslo se znaménkem
+	DTOUI,
+	EXTS, // s na d
+	TRUNCD, // d na s
+};
+
+// dest (třída "to") = value převedené podle op
+export type convert = struct {
+	dest: temp,
+	to: class,
+	op: convop,
+	value: (u64 | temp),
 };
 
 // dest = left rel right, výsledek je vždy třídy W
@@ -138,7 +180,8 @@ export type call_indirect = struct {
 };
 
 export type inst = (binary | alloc_slot | load | store | call | compare
-	| symbol_addr | extend | truncate | call_indirect);
+	| symbol_addr | extend | truncate | call_indirect | fconst | negate
+	| convert);
 
 // Návrat z funkce, void znamená bez hodnoty.
 export type ret = struct {

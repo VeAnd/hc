@@ -54,6 +54,20 @@ fn infer_initializer(
 		return t;
 	case void => void;
 	};
+	if (flexible_float(e)) {
+		return typesys::lookup_builtin(&ctx.store, ast::builtin::F64)?;
+	};
+	match (e.repr) {
+	case let n: ast::name =>
+		match (find_object(ctx, n.ident)?) {
+		case let obj: *object =>
+			if (obj.flexible && is_float(obj._type)) {
+				return obj._type;
+			};
+		case null => void;
+		};
+	case => void;
+	};
 	match (flexible_value(ctx, e)?) {
 	case let f: flexible =>
 		return default_integer(ctx, [f])?;
@@ -131,7 +145,7 @@ fn flexible_value(
 		case let obj: *object =>
 			match (obj.constant) {
 			case let v: u64 =>
-				if (obj.flexible) {
+				if (obj.flexible && !is_float(obj._type)) {
 					return flexible {
 						value = v: i64,
 						big = !is_signed(obj._type)

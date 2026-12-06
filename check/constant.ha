@@ -36,12 +36,14 @@ fn resolve_constant(
 	};
 	if (c._type is null && !(c.init.repr is ast::array_literal)
 			&& infer(ctx, c.init)? is void
-			&& flexible_value(ctx, c.init)? is flexible) {
+			&& (flexible_float(c.init)
+				|| flexible_value(ctx, c.init)? is flexible)) {
 		obj.flexible = true;
 	};
-	if (!is_integer(t) && !is_bool(t) && !is_string(t) && !is_rune(t)) {
+	if (!is_integer(t) && !is_float(t) && !is_bool(t) && !is_string(t)
+			&& !is_rune(t)) {
 		report(ctx, obj.decl.pos,
-			"zatím jen celočíselné konstanty, bool a řetězce")?;
+			"zatím jen číselné konstanty, bool a řetězce")?;
 		return;
 	};
 	obj.constant = constant_init(ctx, c.init, t)?;
@@ -267,6 +269,9 @@ fn constant_value(e: *expr) (u64 | void) = {
 	case let u: unary =>
 		match (constant_value(u.operand)) {
 		case let a: u64 =>
+			if (is_float(e.result)) {
+				return eval::float_negate(kind_of(e.result), a);
+			};
 			return eval::unary(u.op, kind_of(e.result), a);
 		case void =>
 			return;
@@ -276,6 +281,10 @@ fn constant_value(e: *expr) (u64 | void) = {
 	case let c: cast =>
 		match (constant_value(c.operand)) {
 		case let a: u64 =>
+			if (is_float(e.result) || is_float(c.operand.result)) {
+				return eval::convert(kind_of(c.operand.result),
+					kind_of(e.result), a);
+			};
 			return eval::truncate(kind_of(e.result), a);
 		case void =>
 			return;
@@ -305,6 +314,10 @@ fn constant_binary(b: binary) (u64 | void) = {
 		yield v;
 	case void =>
 		return;
+	};
+	if (is_float(b.left.result)) {
+		return eval::float_binary(b.op, kind_of(b.left.result), left,
+			right);
 	};
 	match (eval::binary(b.op, kind_of(b.left.result), left, right)) {
 	case let v: u64 =>
@@ -431,6 +444,20 @@ fn check_flexible_def(
 	expected: *typesys::_type,
 ) (*expr | void | nomem) = {
 	const v = obj.constant as u64;
+	if (is_float(obj._type)) {
+		// "def X = 1e-14;" se hodí do f32 i f64
+		if (!is_float(expected)) {
+			report(ctx, pos, "typ konstanty neodpovídá")?;
+			return;
+		};
+		return alloc(expr {
+			pos = pos,
+			result = expected,
+			terminates = false,
+			value = eval::convert(kind_of(obj._type),
+				kind_of(expected), v),
+		})?;
+	};
 	const negative = is_signed(obj._type) && (v: i64) < 0;
 	if (!is_integer(expected)) {
 		report(ctx, pos, "typ konstanty neodpovídá")?;
