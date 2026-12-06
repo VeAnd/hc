@@ -13,7 +13,7 @@
 	assert(error_count("def x: int = -1;") == 0);
 	assert(error_count("fn f() int = 2147483648;") == 1);
 	assert(error_count("fn f() int = -2147483649;") == 1);
-	assert(error_count("fn f(a: size) size = -a;") == 1);
+	assert(error_count("fn f(a: size) size = -a;") == 0);
 };
 
 @test fn compound_assignment() void = {

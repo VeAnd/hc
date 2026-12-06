@@ -34,6 +34,8 @@ export type kind = enum {
 	ATTR_TEST, // @test
 	ATTR_UNDEFINED, // @undefined
 	ATTR_PACKED, // @packed
+	ATTR_INIT, // @init
+	ATTR_FINI, // @fini
 	// interpunkce
 	AMPERSAND, // &
 	AMPERSAND_EQUAL, // &=

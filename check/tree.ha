@@ -233,6 +233,7 @@ export type expr = struct {
 };
 
 export type func = struct {
+	hook: ast::hook,
 	symbol: str,
 	exported: bool,
 	_type: *typesys::_type,
@@ -308,6 +309,7 @@ fn check_func(
 	case null => void;
 	};
 	append(ctx.funcs, func {
+		hook = f.hook,
 		symbol = obj.symbol,
 		exported = obj.decl.exported,
 		_type = obj._type,
@@ -667,7 +669,7 @@ fn check_logical(
 	})?;
 };
 
-// "!x" pro bool, "-x" pro znaménkový celočíselný typ, "&x" a "*p".
+// "!x" pro bool, "-x" pro celočíselný typ (u bezznaménkového se přetéká jako v harecu), "&x" a "*p".
 fn check_unary(
 	ctx: *context,
 	pos: source::pos,
@@ -685,9 +687,9 @@ fn check_unary(
 			return;
 		};
 	case ast::unop::NEG =>
-		if (!is_signed(expected)) {
+		if (!is_integer(expected)) {
 			report(ctx, pos,
-				"unární minus vyžaduje znaménkový typ")?;
+				"unární minus vyžaduje celočíselný typ")?;
 			return;
 		};
 	case ast::unop::BNOT =>

@@ -141,11 +141,23 @@ fn decl_stmt(
 	// přečte a zahodí
 	if (accept(p, lex::kind::ATTR_TEST)?) {
 		let discard = ast::subunit { imports = [], decls = [] };
-		func_decl(p, &discard, false, "")?;
+		func_decl(p, &discard, false, "", ast::hook::NONE)?;
 		return;
 	};
 	if (p.tok.kind == lex::kind::IDENT && p.tok.text == "static") {
 		return static_assert_decl(p, u);
+	};
+	let hook = ast::hook::NONE;
+	if (accept(p, lex::kind::ATTR_INIT)?) {
+		hook = ast::hook::INIT;
+	} else if (accept(p, lex::kind::ATTR_FINI)?) {
+		hook = ast::hook::FINI;
+	};
+	if (hook != ast::hook::NONE) {
+		if (p.tok.kind != lex::kind::FN) {
+			return fail(p, "'@init' a '@fini' patří jen k fn");
+		};
+		return func_decl(p, u, false, "", hook);
 	};
 	const exported = accept(p, lex::kind::EXPORT)?;
 	let symbol = "";
@@ -153,7 +165,7 @@ fn decl_stmt(
 		symbol = symbol_name(p)?;
 	};
 	if (p.tok.kind == lex::kind::FN) {
-		return func_decl(p, u, exported, symbol);
+		return func_decl(p, u, exported, symbol, ast::hook::NONE);
 	};
 	if (symbol != "" && (p.tok.kind == lex::kind::DEF
 			|| p.tok.kind == lex::kind::TYPE)) {
@@ -284,6 +296,7 @@ fn func_decl(
 	u: *ast::subunit,
 	exported: bool,
 	symbol: str,
+	hook: ast::hook,
 ) (void | lex::error | nomem) = {
 	const start = p.tok.pos;
 	want(p, lex::kind::FN, "očekáváno 'fn'")?;
@@ -310,6 +323,7 @@ fn func_decl(
 		exported = exported,
 		symbol = symbol,
 		decl = ast::decl_func {
+			hook = hook,
 			ident = id,
 			prototype = prototype,
 			body = body,

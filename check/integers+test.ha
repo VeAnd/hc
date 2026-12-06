@@ -21,7 +21,7 @@
 };
 
 @test fn mixed_types() void = {
-	assert(error_count("fn f(a: u8) u8 = -a;") == 1);
+	assert(error_count("fn f(a: u8) u8 = -a;") == 0);
 	assert(error_count("fn f(a: u8, b: u16) u8 = a + b;") == 1);
 	assert(error_count("fn f(a: i64) int = a;") == 1);
 };

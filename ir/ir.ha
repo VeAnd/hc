@@ -199,13 +199,19 @@ export type part = struct {
 	value: (u64 | string_header | void),
 };
 
+// Ukazatel na funkci v zadané sekci: "@init" a "@fini" funkce.
+export type hook = struct {
+	section: str,
+	target: str,
+};
+
 // Globální data: číslo, hlavička řetězce, bajty řetězce, nebo posloupnost částí.
 export type data = struct {
 	symbol: str,
 	exported: bool,
 	// zarovnání, u čísla zároveň jeho šířka: 1, 2, 4 nebo 8
 	bytes: size,
-	value: (u64 | string_header | text | []part),
+	value: (u64 | string_header | text | []part | hook),
 };
 
 export type program = struct {

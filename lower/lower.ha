@@ -5,6 +5,7 @@ use ast;
 use check;
 use fmt;
 use ir;
+use strings;
 use typesys;
 
 export type error = !str;
@@ -93,6 +94,18 @@ export fn program(
 		})?;
 	};
 	for (let f &.. funcs) {
+		if (f.hook != ast::hook::NONE) {
+			append(result.data, ir::data {
+				symbol = strings::concat(f.symbol, ".hook")?,
+				exported = false,
+				bytes = 8,
+				value = ir::hook {
+					section = if (f.hook == ast::hook::INIT)
+						".init_array" else ".fini_array",
+					target = f.symbol,
+				},
+			})?;
+		};
 		const body = match (f.body) {
 		case let e: *check::expr =>
 			yield e;

@@ -116,6 +116,13 @@ fn emit_data(out: io::handle, d: *ir::data) (void | io::error) = {
 	if (d.exported) {
 		fmt::fprint(out, "export ")?;
 	};
+	match (d.value) {
+	case let h: ir::hook =>
+		fmt::fprintfln(out, "section \"{}\" data ${} = align 8 {{ l ${} }}",
+			h.section, d.symbol, h.target)?;
+		return;
+	case => void;
+	};
 	fmt::fprintf(out, "data ${} = align {} {} ", d.symbol, d.bytes, "{")?;
 	match (d.value) {
 	case let n: u64 =>
@@ -139,6 +146,7 @@ fn emit_data(out: io::handle, d: *ir::data) (void | io::error) = {
 		};
 	case let t: ir::text =>
 		emit_text(out, t)?;
+	case ir::hook => void;
 	case let parts: []ir::part =>
 		for (let i = 0z; i < len(parts); i += 1) {
 			if (i > 0) {

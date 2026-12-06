@@ -20,7 +20,15 @@ export type decl_type = struct {
 	is_enum: bool, // "type e = enum { ... };": _type je úložný typ
 };
 
+// "@init fn" se zavolá před main, "@fini fn" po skončení programu.
+export type hook = enum {
+	NONE,
+	INIT,
+	FINI,
+};
+
 export type decl_func = struct {
+	hook: hook,
 	ident: ident,
 	prototype: *_type, // repr je func_type
 	body: nullable *expr,

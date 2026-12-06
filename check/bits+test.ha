@@ -55,7 +55,7 @@
 	assert(error_count("fn f() u8 = 300u8;") == 0); // zkrácení
 	assert(error_count("fn f() int = 5u8;") == 1);
 	assert(error_count("fn f() u8 = 5i8;") == 1);
-	assert(error_count("fn f() u64 = -1u64;") == 1);
+	assert(error_count("fn f() u64 = -1u64;") == 0);
 	assert(error_count("fn f(a: u8) u8 = a + 1u8;") == 0);
 	assert(error_count("fn f(a: u8) u8 = a + 1u16;") == 1);
 };
